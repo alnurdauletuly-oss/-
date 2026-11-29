@@ -313,7 +313,7 @@ $('view').onclick=e=>{
   const button=e.target.closest('button');
   if(!button)return;
   if (button.dataset.progressStar) { selectProgressStar(button); return; }
-  if (button.dataset.starPage) { changeConstellationPage(button.dataset.starPage); return; }
+  if (button.dataset.starPage) { changeProgressJarPage(button.dataset.starPage); return; }
   if (avoidanceClick(button)) return;
   if(habitsClick(button) || plannerClick(button)) return;
   if(journalClick(button))return;
