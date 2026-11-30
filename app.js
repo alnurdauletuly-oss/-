@@ -47,6 +47,7 @@ function save(data = state) {
     localStorage.setItem(storageKey, JSON.stringify(data));
     return true;
   } catch {
+    window.dispatchEvent(new CustomEvent('jospat:action',{detail:'save_error'}));
     $('status').textContent = 'Браузер не смог сохранить изменения на устройстве.';
     return false;
   }
@@ -308,7 +309,9 @@ $('entry').onsubmit=e=>{
     if (screen === 'calendar') focusDate = selected;
     else if (!editorOptions.task) plannerDate = selected;
   }
-  save();$('editor').close();render();
+  const saved = save();
+  if (saved && editorType !== 'event' && !editorOptions.task) window.dispatchEvent(new CustomEvent('jospat:action',{detail:'task_created'}));
+  $('editor').close();render();
 };
 $('view').onclick=e=>{
   if (e.target.closest('[data-today-planner]')) plannerDate = new Date();
@@ -391,6 +394,7 @@ $('view').onchange=e=>{
       box.checked = habit.done.includes(date);
       return;
     }
+    if (box.checked && !habit.done.includes(date)) window.dispatchEvent(new CustomEvent('jospat:action',{detail:'habit_done'}));
     state.habits = habits;
     lastHabitMark = box.checked ? {id:habit.id,date} : null;
   }else if(box.dataset.task){

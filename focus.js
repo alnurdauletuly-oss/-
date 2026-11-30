@@ -89,6 +89,7 @@ function focusTick() {
     const session = {id:run.id, taskId:run.taskId, taskName:run.taskName, minutes:run.work, date:new Date(run.endsAt).toISOString()};
     const rest = {...run, phase:'rest', endsAt:0, remaining:run.rest * 60000};
     if (!saveFocus({focusRun:rest, focusSessions:sessions.some(item=>item.id === run.id) ? sessions : [...sessions,session]})) return;
+    if (!sessions.some(item=>item.id === run.id)) window.dispatchEvent(new CustomEvent('jospat:action',{detail:'focus_finished'}));
     setFocusStatus(focusCompleteMessage);
     refreshFocusProgress(run.taskId, session.id);
   } else {

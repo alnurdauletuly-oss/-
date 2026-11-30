@@ -387,6 +387,7 @@ function goalsSubmit(event) {
       const goals = [created, ...state.goals];
       if (!save({...state,goals})) return;
       state.goals = goals;
+      window.dispatchEvent(new CustomEvent('jospat:action',{detail:'goal_created'}));
       location.hash = goalHref(created.id);
       feedback('Цель добавлена');
       return;

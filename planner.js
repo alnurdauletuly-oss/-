@@ -84,6 +84,7 @@ function plannerSubmit(event) {
       ...(parent ? {parentId:parent.id} : {})});
   }
   if (!save()) return;
+  if (!form.dataset.quickEdit) window.dispatchEvent(new CustomEvent('jospat:action',{detail:'task_created'}));
   render();
   $('view').querySelector('[data-quick-task] input')?.focus({preventScroll:true});
   feedback(form.dataset.quickEdit ? 'Задача обновлена' : 'Задача добавлена');

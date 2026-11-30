@@ -35,3 +35,7 @@
 @media(max-width:390px) {
   #support-form { grid-template-columns: 1fr; }
 }
+
+.analytics-info { max-width: 34rem; font-size: .875rem; }
+.analytics-info summary { cursor: pointer; }
+.analytics-info p { margin: .5rem 0; }
