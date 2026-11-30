@@ -144,7 +144,7 @@ function render() {
   const params = new URLSearchParams(query);
   if(route==='weekly'){location.replace('#habits');return;}
   const module = modules.find(item => item.id === route);
-  screen = Object.hasOwn(screens, route) || module ? route : 'home';
+  screen = Object.hasOwn(screens, route) || module || route === 'support' ? route : 'home';
   const isCore = Object.hasOwn(screens, screen);
   const isHome = screen === 'home';
   const isAvoidance = screen === 'habits' && params.get('view') === 'avoidance';
@@ -162,7 +162,8 @@ function render() {
   });
   $('title').closest('header').hidden = isHome;
   $('today').hidden=isHome;
-  $('title').textContent = isHome ? 'Сегодня' : screens[screen] || module.title;
+  $('title').textContent = isHome ? 'Сегодня' : screen === 'support' ? 'Поддержка' : screens[screen] || module.title;
+  if (typeof supportReportLink === 'function') $('report-problem').href = supportReportLink(screen === 'support' ? params.get('from') : screen);
   $('primary').hidden = isAvoidance || (!isCore && screen !== 'notes' && screen !== 'tasks');
   document.querySelector('.toolbar').hidden = isAvoidance || (!isCore && (screen !== 'analytics' || params.has('goal')));
   $('primary').textContent = screen === 'habits' ? '＋ Привычка' : screen==='notes'?'＋ Новая заметка':screen==='tasks'?'＋ Задача':'＋ Событие';
@@ -181,7 +182,8 @@ function render() {
     notes: notesScreen,
     journal: journalScreen,
     mind: mindScreen,
-    goals: () => goalsScreen(params)
+    goals: () => goalsScreen(params),
+    support: () => typeof supportScreen === 'function' ? supportScreen(params) : '<p>Не удалось открыть поддержку. Попробуй обновить страницу.</p>'
   };
   mindSuspendEdit();
   const horizontal = $('orbit-scroll')?.scrollLeft;
@@ -374,6 +376,7 @@ $('view').addEventListener('dblclick',e=>{if(e.target.closest('[data-mind-node]'
 $('view').addEventListener('submit', goalsSubmit);
 $('view').addEventListener('submit', plannerSubmit);
 $('view').addEventListener('submit', submitAvoidance);
+if (typeof submitSupport === 'function') $('view').addEventListener('submit', submitSupport);
 $('view').onchange=e=>{
   const box=e.target;
   if (goalsChange(box) || plannerChange(box)) return;
