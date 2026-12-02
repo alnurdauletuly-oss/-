@@ -57,9 +57,9 @@ try {
   else { seed(); save(); }
 } catch { seed(); $('status').textContent='Открыт пример недели.'; }
 
-function dailyProductivity(date) {
-  const plannedHabits=state.habits.filter(habit=>habitScheduled(habit, date));
-  const paused=state.habits.filter(habit=>habitPaused(habit,key(date))).length;
+function dailyProductivity(date, habits = state.habits) {
+  const plannedHabits=habits.filter(habit=>habitScheduled(habit, date));
+  const paused=habits.filter(habit=>habitPaused(habit,key(date))).length;
   const done=plannedHabits.filter(habit=>habit.done.includes(key(date))).length;
   return {date,planned:plannedHabits.length,done,paused,percent:plannedHabits.length?Math.round(done/plannedHabits.length*100):null};
 }
@@ -144,7 +144,7 @@ function render() {
   const params = new URLSearchParams(query);
   if(route==='weekly'){location.replace('#habits');return;}
   const module = modules.find(item => item.id === route);
-  screen = Object.hasOwn(screens, route) || module ? route : 'home';
+  screen = Object.hasOwn(screens, route) || module || route === 'support' ? route : 'home';
   const isCore = Object.hasOwn(screens, screen);
   const isHome = screen === 'home';
   const isAvoidance = screen === 'habits' && params.get('view') === 'avoidance';
@@ -162,7 +162,8 @@ function render() {
   });
   $('title').closest('header').hidden = isHome;
   $('today').hidden=isHome;
-  $('title').textContent = isHome ? 'Сегодня' : screens[screen] || module.title;
+  $('title').textContent = isHome ? 'Сегодня' : screen === 'support' ? 'Поддержка' : screens[screen] || module.title;
+  if (typeof supportReportLink === 'function') $('report-problem').href = supportReportLink(screen === 'support' ? params.get('from') : screen);
   $('primary').hidden = isAvoidance || (!isCore && screen !== 'notes' && screen !== 'tasks');
   document.querySelector('.toolbar').hidden = isAvoidance || (!isCore && (screen !== 'analytics' || params.has('goal')));
   $('primary').textContent = screen === 'habits' ? '＋ Привычка' : screen==='notes'?'＋ Новая заметка':screen==='tasks'?'＋ Задача':'＋ Событие';
@@ -181,11 +182,13 @@ function render() {
     notes: notesScreen,
     journal: journalScreen,
     mind: mindScreen,
-    goals: goalsScreen
+    goals: () => goalsScreen(params),
+    support: () => typeof supportScreen === 'function' ? supportScreen(params) : '<p>Не удалось открыть поддержку. Попробуй обновить страницу.</p>'
   };
-  $('view').querySelector('.mind-node-input')?.blur();
+  mindSuspendEdit();
   const horizontal = $('orbit-scroll')?.scrollLeft;
   $('view').innerHTML = views[screen]();
+  mindResumeEdit();
   updateFocusPanel();
   updateFocusAmbience();
   observeProgressStar();
@@ -207,7 +210,7 @@ $('schedule').innerHTML=weekdays.map((day,i)=>`<label><input type="checkbox" val
 function openEditor(type, date=key(focusDate), options={}) {
   editorType = type;
   editorOptions = options;
-  const {habit, task, parentId} = options;
+  const {habit, task, parentId, goalId} = options;
   const isHabit = type === 'habit';
   const isTask = type === 'task';
   const parent = state.tasks.find(item => item.id === parentId);
@@ -216,7 +219,11 @@ function openEditor(type, date=key(focusDate), options={}) {
   weekdaysInputs[0].setCustomValidity('');
   weekdaysInputs.forEach(input => { input.checked = !habit || habit.days.includes(Number(input.value)); });
   $('name').setCustomValidity('');
-  $('dialog-title').textContent = isHabit ? (habit ? 'Изменить привычку' : 'Добавить привычку') : isTask ? (task ? 'Изменить задачу' : parent ? 'Новая подзадача' : 'Новая задача') : 'Новое событие';
+  $('dialog-title').textContent = isHabit ? (habit ? 'Изменить привычку' : goalId ? 'Привычка для цели' : 'Добавить привычку') : isTask ? (task ? 'Изменить задачу' : parent ? 'Новая подзадача' : 'Новая задача') : 'Новое событие';
+  const goal = isHabit && state.goals.find(item => item.id === (goalId || options.goalContext));
+  const context = $('habit-goal-context');
+  context.hidden = !goal;
+  context.textContent = goal ? `Цель «${goal.title}»` : '';
   $('editor').classList.toggle('habit-drawer', isHabit);
   $('template-fields').hidden = !isHabit || Boolean(habit);
   $('habit-fields').hidden = !isHabit;
@@ -231,6 +238,9 @@ function openEditor(type, date=key(focusDate), options={}) {
   $('event-time-fields').hidden = type !== 'event';
   $('event-time').required = type === 'event';
   $('name').value = habit?.name || task?.name || '';
+  $('entry-name-label').textContent = isHabit ? 'Что делать?' : 'Название';
+  $('name').placeholder = isHabit ? 'Например, читать 10 минут' : '';
+  $('habit-trigger').value = habit?.trigger || '';
   $('habit-description').value = habit?.description || '';
   $('habit-color').value = habit ? habitColor(habit, state.habits.indexOf(habit)) : habitColors[state.habits.length % habitColors.length];
   $('task-project').value = task?.project || parent?.project || '';
@@ -261,11 +271,11 @@ $('habit-pause').onclick = () => {
 $('habit-delete').onclick = () => {
   const habit = editorOptions.habit;
   if (!habit || !confirm(`Удалить привычку «${habit.name}» и её отметки?`)) return;
-  state.habits = state.habits.filter(item => item.id !== habit.id);
-  save();
+  if (!deleteHabit(habit)) return;
   $('editor').close();
   render();
-  $('primary').focus();
+  if (editorOptions.goalContext) focusGoalHabit(editorOptions.goalContext);
+  else $('primary').focus();
 };
 $('template').onchange=()=>{$('name').value=templates[$('template').value]||'';};
 $('name').oninput=()=>$('name').setCustomValidity('');
@@ -281,8 +291,15 @@ $('entry').onsubmit=e=>{
   const name=$('name').value.trim();
   if(!name){$('name').setCustomValidity('Введите название');$('name').reportValidity();return;}
   if (editorType === 'habit') {
-    if (!saveHabit(name, editorOptions.habit)) return;
-  } else if (editorType === 'event') {
+    const habit = saveHabit(name,editorOptions);
+    if (!habit) return;
+    $('editor').close();
+    render();
+    const goal = editorOptions.goalId || editorOptions.goalContext;
+    if (goal) focusGoalHabit(goal,habit.id);
+    return;
+  }
+  if (editorType === 'event') {
     state.events.push({id:crypto.randomUUID(),name,date:$('date').value,time:$('event-time').value});
     focusDate = new Date(`${$('date').value}T12:00:00`);
   } else {
@@ -298,7 +315,7 @@ $('view').onclick=e=>{
   const button=e.target.closest('button');
   if(!button)return;
   if (button.dataset.progressStar) { selectProgressStar(button); return; }
-  if (button.dataset.starPage) { changeConstellationPage(button.dataset.starPage); return; }
+  if (button.dataset.starPage) { changeProgressJarPage(button.dataset.starPage); return; }
   if (avoidanceClick(button)) return;
   if(habitsClick(button) || plannerClick(button)) return;
   if(journalClick(button))return;
@@ -359,6 +376,7 @@ $('view').addEventListener('dblclick',e=>{if(e.target.closest('[data-mind-node]'
 $('view').addEventListener('submit', goalsSubmit);
 $('view').addEventListener('submit', plannerSubmit);
 $('view').addEventListener('submit', submitAvoidance);
+if (typeof submitSupport === 'function') $('view').addEventListener('submit', submitSupport);
 $('view').onchange=e=>{
   const box=e.target;
   if (goalsChange(box) || plannerChange(box)) return;
@@ -366,8 +384,14 @@ $('view').onchange=e=>{
     const habit=state.habits.find(h=>h.id===box.dataset.habit);
     const date=box.dataset.date;
     if (!habit || habitPaused(habit, date)) return;
-    habit.done=habit.done.filter(d=>d!==date);
-    if(box.checked)habit.done.push(date);
+    const done = habit.done.filter(day => day !== date);
+    if (box.checked) done.push(date);
+    const habits = state.habits.map(item => item === habit ? {...item,done} : item);
+    if (!save({...state,habits})) {
+      box.checked = habit.done.includes(date);
+      return;
+    }
+    state.habits = habits;
     lastHabitMark = box.checked ? {id:habit.id,date} : null;
   }else if(box.dataset.task){
     const task = state.tasks.find(t => t.id === box.dataset.task);
@@ -376,8 +400,11 @@ $('view').onchange=e=>{
     task.doneLate = box.checked && task.date < key(new Date());
     if (task.done && screen === 'tasks') feedback('Задача выполнена');
   }else return;
-  const selector=box.dataset.habit?`[data-habit="${CSS.escape(box.dataset.habit)}"][data-date="${box.dataset.date}"]`:`[data-task="${CSS.escape(box.dataset.task)}"]`;
-  save();
+  const goal = box.closest('[data-goal-habits]')?.dataset.goalHabits;
+  const scope = goal ? `[data-goal-habits="${CSS.escape(goal)}"] ` : '';
+  const selector = box.dataset.habit ? `${scope}[data-habit="${CSS.escape(box.dataset.habit)}"][data-date="${box.dataset.date}"]`
+    : `[data-task="${CSS.escape(box.dataset.task)}"]`;
+  if (box.dataset.task) save();
   render();
   Array.from($('view').querySelectorAll(selector)).find(input => input.getClientRects().length)?.focus({preventScroll:true});
   lastHabitMark = null;
@@ -397,12 +424,14 @@ document.addEventListener('click', event => {
 }, true);
 window.addEventListener('hashchange', () => {
   const fromHome = homeRoutes.has(observedRoute);
+  closeGoalEditors();
   observedRoute = location.hash;
   calendarTaskDraft = taskDraft = taskEditId = '';
   render();
   if (homeRoutes.has(observedRoute) && !fromHome && homePosition !== null) window.scrollTo(0, homePosition);
   else if (observedRoute === '#sections') focusSections();
   else window.scrollTo(0, 0);
+  if (observedRoute.startsWith('#goals?')) $('view').querySelector('.goal-navigation [aria-current]')?.focus({preventScroll:true});
 });
 function focusSections() {
   $('sections')?.focus({preventScroll:true});
@@ -418,6 +447,7 @@ startHomeEntrance(spaceReady);
 startTodayQuoteClock();
 startCloseDay();
 startBackup();
+startMindEditing();
 startMindPan();
 if (location.hash === '#sections') requestAnimationFrame(focusSections);
 

@@ -1,0 +1,37 @@
+.app-footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 22px;
+  border-top: 1px solid var(--line); padding-top: 16px; margin-top: clamp(28px, 7vw, 64px);
+  color: var(--muted); font-size: .875rem;
+}
+.app-footer nav { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0; }
+.app-footer a:hover, .support-contacts a:hover { text-decoration: underline; }
+.app-footer a, .support-contacts a { color: var(--lime); }
+.support-grid { max-width: 980px; margin: 0 auto; display: grid; grid-template-columns: minmax(0,1.65fr) minmax(0,1fr); align-items: start; gap: 14px; }
+.support-side { display: grid; gap: 14px; }
+.support-panel { padding: clamp(14px, 3vw, 24px); }
+.support-panel h2 { margin-bottom: 12px; }
+#support-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 12px; }
+#support-form label { display: grid; gap: 5px; min-width: 0; color: var(--muted); }
+#support-form small { display: inline; }
+#support-form label > :is(input,select,textarea) {
+  width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--field); color: var(--text); font: inherit;
+}
+#support-form textarea { resize: vertical; }
+.support-wide { grid-column: 1 / -1; }
+.support-actions { display: grid; gap: 6px; justify-items: start; }
+.support-actions .primary { width: auto; min-height: 44px; margin: 0; }
+.support-status { color: var(--muted); font-size: .875rem; }
+.support-status:empty { display: none; }
+.support-contacts { display: grid; gap: 10px; margin: 0; }
+.support-contacts dt { color: var(--muted); font-size: .875rem; }
+.support-contacts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.support-help details { border-top: 1px solid var(--line); padding: 9px 0; }
+.support-help summary { cursor: pointer; }
+.support-help p { color: var(--muted); margin-top: 6px; }
+@media(max-width:680px) {
+  .support-grid { grid-template-columns: 1fr; }
+}
+@media(max-width:390px) {
+  #support-form { grid-template-columns: 1fr; }
+}

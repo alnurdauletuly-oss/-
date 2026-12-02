@@ -1,4 +1,5 @@
 const focusDefaults = {work:25, rest:5, sound:'rain', volume:35};
+const focusCompleteMessage = 'Фокус завершён. Можно начать перерыв.';
 let focusPhase = 'work';
 let focusMessage = '';
 
@@ -45,9 +46,10 @@ function focusScreen(taskId) {
           <button type="button" id="focus-reset" hidden>Сбросить</button>
         </div>
         <p id="focus-status" role="status"></p>
+        <button type="button" id="focus-show-star" hidden>↓ Смотреть звезду</button>
       </div>
     </form>
-  </section>${focusAmbienceScreen()}${constellationScreen()}`;
+  </section>${progressJarScreen()}${focusAmbienceScreen()}`;
 }
 
 function focusTaskTime(taskId) {
@@ -87,7 +89,7 @@ function focusTick() {
     const session = {id:run.id, taskId:run.taskId, taskName:run.taskName, minutes:run.work, date:new Date(run.endsAt).toISOString()};
     const rest = {...run, phase:'rest', endsAt:0, remaining:run.rest * 60000};
     if (!saveFocus({focusRun:rest, focusSessions:sessions.some(item=>item.id === run.id) ? sessions : [...sessions,session]})) return;
-    setFocusStatus('Фокус завершён. Можно начать перерыв.');
+    setFocusStatus(focusCompleteMessage);
     refreshFocusProgress(run.taskId, session.id);
   } else {
     if (!saveFocus({focusRun:null})) return;
@@ -108,7 +110,7 @@ function refreshFocusProgress(taskId, sessionId) {
     }
   }
   if (sessionId) queueProgressStar(`focus-${sessionId}`);
-  updateConstellation();
+  updateProgressJar();
 }
 
 function showFocusClock() {
@@ -144,6 +146,7 @@ function updateFocusPanel() {
     run && run.remaining < run[phase] * 60000 ? 'Продолжить' :
     phase === 'rest' ? 'Начать перерыв' : 'Начать фокус';
   $('focus-status').textContent = focusMessage;
+  $('focus-show-star').hidden = focusMessage !== focusCompleteMessage;
   $('focus-work').value = options.work;
   $('focus-rest').value = options.rest;
   for (const button of form.querySelectorAll('[data-focus-phase]')) {
@@ -181,6 +184,12 @@ function submitFocus(event) {
 function handleFocusClick(event) {
   const button = event.target.closest('#focus-form button');
   if (!button) return;
+  if (button.id === 'focus-show-star') {
+    const jar = $('progress-jar');
+    jar.focus({preventScroll:true});
+    jar.scrollIntoView({block:'center', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+    return;
+  }
   if (button.dataset.focusPhase) {
     focusPhase = button.dataset.focusPhase;
     setFocusStatus('');

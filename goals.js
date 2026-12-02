@@ -1,10 +1,10 @@
-const goalModes = {finish:'По факту выполнения', stages:'По этапам', number:'По числовому показателю'};
+const goalModes = ['finish', 'stages', 'number'];
 const goalTemplates = {
-  product:{title:'Запустить продукт', criterion:'Первый пользователь попробовал рабочую версию', mode:'stages',
+  product:{title:'Запустить продукт', criterion:'Первый пользователь попробовал рабочую версию',
     steps:['Описать проблему пользователя','Собрать прототип','Показать рабочую версию первому пользователю']},
-  exam:{title:'Подготовиться к экзамену', criterion:'Пробный экзамен решён на нужный балл', mode:'stages',
+  exam:{title:'Подготовиться к экзамену', criterion:'Пробный экзамен решён на нужный балл',
     steps:['Составить список тем','Закрыть слабые темы','Решить пробный вариант']},
-  reading:{title:'Прочитать 12 книг', criterion:'В журнале чтения 12 прочитанных книг', mode:'number', target:12, unit:'книг',
+  reading:{title:'Прочитать 12 книг', criterion:'В журнале чтения 12 прочитанных книг', target:12, unit:'книг',
     steps:['Составить список книг','Выбрать первую книгу']}
 };
 let editGoalId = null;
@@ -14,6 +14,10 @@ let goalAnalyticsDays = 7;
 const goalReviewWeeks = new Map();
 
 function goalMode(goal) { return goal.mode || 'stages'; }
+function goalHref(id) { return id ? `#goals?goal=${encodeURIComponent(id)}` : '#goals'; }
+function goalsInCreationOrder() { return [...state.goals].reverse(); }
+function closeGoalEditors() { editGoalId = editStepId = editMeasureId = null; }
+
 function goalSteps() {
   return state.goals.flatMap(goal => goal.steps.map(step => ({goal, step})));
 }
@@ -30,14 +34,15 @@ function milestone(step) { return step.milestone !== false; }
 
 function goalResult(goal) {
   const mode = goalMode(goal);
-  if (mode === 'finish') return goal.completedAt ? 'Цель достигнута' : 'В работе';
+  if (goal.completedAt) return 'Цель достигнута';
   if (mode === 'number') {
     const latest = goalMeasures(goal).at(-1);
     const label = goal.unit ? ` ${goal.unit}` : '';
     return latest ? `${latest.value} из ${goal.target}${label}` : `Цель · ${goal.target}${label}`;
   }
-  const stages = goal.steps.filter(milestone);
-  return stages.length ? `${stages.filter(step => step.done).length} из ${stages.length} этапов` : 'Этапы пока не добавлены';
+  const stages = mode === 'stages' ? goal.steps.filter(milestone) : [];
+  const steps = stages.length ? stages : goal.steps;
+  return steps.length ? `${steps.filter(step => step.done).length} из ${steps.length} ${stages.length ? 'этапов' : 'шагов'}` : 'В работе';
 }
 
 function goalPace(goal) {
@@ -65,17 +70,102 @@ function goalPace(goal) {
     ${status ? `<span class="goal-pace-status ${behind ? 'behind' : ''}">${status}</span>` : ''}</div>`;
 }
 
+function goalHabitIds(goal) {
+  return Array.isArray(goal.habitIds) ? goal.habitIds : goal.habitId ? [goal.habitId] : [];
+}
+
+function goalHabitLink(ids) {
+  return {habitIds:[...new Set(ids)], habitId:undefined};
+}
+
+function goalHabits(goal) {
+  const ids = new Set(goalHabitIds(goal));
+  return state.habits.filter(habit => ids.has(habit.id));
+}
+
+function focusGoalHabit(goalId, habitId) {
+  const section = $('view').querySelector(`[data-goal-habits="${CSS.escape(goalId)}"]`);
+  const edit = habitId && section?.querySelector(`[data-goal-edit-habit][data-habit-id="${CSS.escape(habitId)}"]`);
+  (edit || section?.querySelector('[data-goal-habit], [data-goal-add-habit]'))?.focus({preventScroll:true});
+}
+
+function goalHabitWeek(goal, habit, dates) {
+  const id = safe(goal.id), habitId = safe(habit.id);
+  const scheduled = dates.filter(date => habitScheduled(habit,date));
+  const done = scheduled.filter(date => habit.done.includes(key(date))).length;
+  const color = habitColor(habit,state.habits.indexOf(habit));
+  const cue = habit.trigger || (habit.days.length === 7 ? 'Каждый день' : weekdays.filter((_,day) => habit.days.includes(day)).join(', ') || 'По плану');
+  return `<article class="goal-habit" style="--habit-color:${color}">
+    <div class="goal-habit-sequence">
+      <div><small>Когда начать</small><p>${safe(cue)}</p></div>
+      <span class="goal-habit-arrow" aria-hidden="true">→</span>
+      <div><small>Что делать</small><h4>${safe(habit.name)}</h4>${habit.description ? `<p class="goal-habit-description">${safe(habit.description)}</p>` : ''}</div>
+    </div>
+    <div class="goal-habit-week-head">
+      <span>Эта неделя</span><strong>${scheduled.length ? `${done} из ${scheduled.length} выполнено` : 'Нет запланированных дней'}</strong>
+    </div>
+    <div class="goal-habit-week" role="group" aria-label="Отметки за неделю">
+      ${dates.map(date => {
+        const day = key(date);
+        const paused = habitPaused(habit,day);
+        const planned = habitScheduled(habit,date);
+        const status = paused ? 'Пауза' : 'Свободный день';
+        return `<div class="goal-habit-day ${day === key(today) ? 'is-today' : ''} ${lastHabitMark?.id === habit.id && lastHabitMark.date === day ? 'just-marked' : ''}">
+          <small aria-hidden="true">${weekdays[weekday(date)]}</small>
+          ${planned ? habitCheck(habit,date) : `<span class="goal-habit-day-rest" role="img" aria-label="${short(date)} · ${status}" title="${status}">${paused ? 'Ⅱ' : '·'}</span>`}
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="goal-habit-actions">
+      <button type="button" data-goal-edit-habit="${id}" data-habit-id="${habitId}" aria-label="Изменить привычку ${safe(habit.name)}">Изменить</button>
+      <button type="button" data-goal-unlink-habit="${id}" data-habit-id="${habitId}" aria-label="Отвязать привычку ${safe(habit.name)} от этой цели">Отвязать</button>
+    </div>
+  </article>`;
+}
+
 function goalHabitCard(goal) {
-  const habit = state.habits.find(item => item.id === goal.habitId);
-  const days = habit ? week(today).filter(date => habitScheduled(habit,date)) : [];
-  const done = days.filter(date => date <= today && habit.done.includes(key(date))).length;
-  const picker = state.habits.length ? `<label>Привычка для цели
-    <select data-goal-habit="${safe(goal.id)}"><option value="">Без привязанной привычки</option>
-      ${state.habits.map(item=>`<option value="${safe(item.id)}" ${item === habit ? 'selected' : ''}>${safe(item.name)}</option>`).join('')}</select>
-    </label>` : '<p class="muted">Добавь привычку в трекере, чтобы связать её с целью.</p>';
-  return `<div class="goal-habit-card">${picker}
-    ${habit ? `<p><strong>${done} из ${days.length}</strong> за эту неделю</p>` : ''}
-    <a href="#habits">Открыть трекер привычек</a></div>`;
+  const habits = goalHabits(goal), dates = week(today);
+  const linked = new Set(goalHabitIds(goal));
+  const available = state.habits.filter(habit => !linked.has(habit.id));
+  const id = safe(goal.id);
+  return `<section class="goal-habit-card" data-goal-habits="${id}" aria-labelledby="goal-habits-${id}">
+    <h3 id="goal-habits-${id}">Привычки для цели</h3>
+    ${habits.length ? habits.map(habit => goalHabitWeek(goal,habit,dates)).join('') :
+      '<p class="muted">Например, после завтрака читать 10 минут.</p>'}
+    <div class="goal-habit-setup">
+      ${available.length ? `<label>Связать из трекера
+        <select data-goal-habit="${id}"><option value="" selected disabled>Выбери привычку</option>
+          ${available.map(habit => `<option value="${safe(habit.id)}">${safe(habit.name)}</option>`).join('')}
+        </select></label>` : ''}
+      <button type="button" data-goal-add-habit="${id}">＋ Новая привычка</button>
+    </div>
+  </section>`;
+}
+
+function goalHabitActivity(habits, dates) {
+  const daily = dates.filter(date => date <= today).map(date => dailyProductivity(date,habits));
+  const done = daily.reduce((sum,day) => sum + day.done,0);
+  const planned = daily.reduce((sum,day) => sum + day.planned,0);
+  return {daily,done,planned};
+}
+
+function goalHabitAnalytics(goal, dates) {
+  const habits = goalHabits(goal);
+  if (!habits.length) return '<section class="goal-habit-analysis"><h3>Привычки для цели</h3><p class="muted">Свяжи привычку с целью, чтобы увидеть её выполнение.</p></section>';
+  const {daily,done,planned} = goalHabitActivity(habits,dates);
+  return `<section class="goal-habit-analysis">
+    <h3>Привычки для цели</h3>
+    <p>${planned ? `<strong>${done} из ${planned}</strong> запланированных отметок · ${Math.round(done / planned * 100)}%` :
+      '<span class="muted">За этот период не было запланированных дней.</span>'}</p>
+    ${planned ? `<ol class="goal-habit-chart" aria-label="Выполнение привычек по дням">${daily.map(day => {
+      const label = `${short(day.date)} · ${day.planned ? `${day.done} из ${day.planned}` : 'Свободный день'}`;
+      return `<li aria-label="${label}" title="${label}"><div><span style="--habit-progress:${day.percent ?? 0}%"></span></div></li>`;
+    }).join('')}</ol><div class="goal-habit-chart-dates" aria-hidden="true"><span>${short(dates[0])}</span><span>${short(dates.at(-1))}</span></div>` : ''}
+    <ul class="goal-habit-analysis-list">${habits.map(habit => {
+      const summary = habitSummary(habit,dates);
+      return `<li><span>${safe(habit.name)}</span><strong>${summary.count ? `${summary.done} из ${summary.count}` : 'Без плана'}</strong></li>`;
+    }).join('')}</ul>
+  </section>`;
 }
 
 function goalReviewCard(goal) {
@@ -86,10 +176,12 @@ function goalReviewCard(goal) {
   const entry = goal.reviews?.find(review=>review.week === start);
   const completed = goal.steps.filter(step=>step.done && step.doneAt >= start && step.doneAt <= end);
   const upcoming = entry?.stepId && goal.steps.find(step => step.id === entry.stepId);
+  const habits = goalHabitActivity(goalHabits(goal),week(selectedWeek));
   return `<details class="goal-week-review" ${goalReviewWeeks.has(goal.id) ? 'open' : ''}><summary>Обзор недели</summary>
     <form data-goal-review="${safe(goal.id)}">
       <label>Неделя <select data-goal-review-week="${safe(goal.id)}" name="week">${[weekStart,previous].map(date=>`<option value="${key(date)}" ${key(date) === start ? 'selected' : ''}>${short(date)} — ${short(shift(date,6))}</option>`).join('')}</select></label>
       ${completed.length ? `<div><strong>Выполненные шаги</strong><ul>${completed.map(step=>`<li>${safe(step.text)}</li>`).join('')}</ul></div>` : '<p class="muted">За эту неделю пока нет завершённых шагов.</p>'}
+      ${habits.planned ? `<p>Привычки · <strong>${habits.done} из ${habits.planned}</strong> отметок за неделю</p>` : ''}
       <label>Что помогло или помешало?<textarea name="reflection" maxlength="500" rows="2">${safe(entry?.reflection || '')}</textarea></label>
       <label>Какой один шаг беру дальше?<input name="next" maxlength="100" value="${safe(entry?.next || '')}"></label>
       <label>Запланировать шаг <small>· необязательно</small><input name="date" type="date" value="${safe(upcoming?.date || '')}" min="1000-01-01" max="9999-12-31"></label>
@@ -107,15 +199,17 @@ function goalReviewHistory(goal, since = '') {
 }
 
 function goalFields(goal) {
-  const mode = goal ? goalMode(goal) : 'stages';
+  const number = goal && goalMode(goal) === 'number';
   return `<label>Чего хочешь достичь?<input name="title" maxlength="100" required value="${safe(goal?.title || '')}" placeholder="Например, сдать домашку"></label>
     <label>Как поймёшь, что получилось?<input name="criterion" maxlength="180" ${goal ? '' : 'required'} value="${safe(goal?.criterion || '')}" placeholder="Работа отправлена"></label>
-    <label>Как отслеживать<select name="mode" data-goal-mode>${Object.entries(goalModes).map(([key,label]) => `<option value="${key}" ${key === mode ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
     <label>Почему это важно <small>· необязательно</small><input name="why" maxlength="180" value="${safe(goal?.why || '')}"></label>
     <label>Срок <small>· необязательно</small><input type="date" name="date" min="1000-01-01" max="9999-12-31" value="${safe(goal?.date || '')}"></label>
-    <div class="goal-number-fields" ${mode === 'number' ? '' : 'hidden'}><label>Целевое значение<input name="target" type="number" step="any" ${mode === 'number' ? 'required' : 'disabled'} value="${safe(goal?.target ?? '')}"></label><label>Единица измерения<input name="unit" maxlength="32" placeholder="книг, км, страниц" value="${safe(goal?.unit || '')}"></label>
-    <label>Дата начала<input name="startDate" type="date" min="1000-01-01" max="9999-12-31" value="${safe(goal ? goal.startDate || '' : key(today))}"></label>
-    <label>Значение на старте<input name="startValue" type="number" step="any" value="${safe(goal?.startValue ?? '')}" placeholder="0"></label></div>`;
+    ${!goal || number ? `<fieldset class="goal-number-fields" ${number ? '' : 'hidden disabled'}>
+      <label>Целевое значение<input name="target" type="number" step="any" required value="${safe(goal?.target ?? '')}"></label>
+      <label>Единица измерения<input name="unit" maxlength="32" placeholder="книг, км, страниц" value="${safe(goal?.unit || '')}"></label>
+      <label>Дата начала<input name="startDate" type="date" min="1000-01-01" max="9999-12-31" value="${safe(goal ? goal.startDate || '' : key(today))}"></label>
+      <label>Значение на старте<input name="startValue" type="number" step="any" value="${safe(goal?.startValue ?? '')}" placeholder="0"></label>
+    </fieldset>` : ''}`;
 }
 
 function goalStepRow(goal, step) {
@@ -151,18 +245,16 @@ function measurementHistory(goal, measurements = goalMeasures(goal), editable = 
 
 function goalHistory(goal, since = '', editable = false) {
   const mode = goalMode(goal);
+  const completed = goal.completedAt && goal.completedAt >= since
+    ? `<p>Цель достигнута · ${showGoalDate(goal.completedAt)}</p>` : '';
   if (mode === 'number') {
     const measurements = goalMeasures(goal).filter(item => item.date >= since);
-    return measurementHistory(goal, measurements, editable);
+    return completed + measurementHistory(goal, measurements, editable);
   }
-  if (mode === 'finish') {
-    return `<p>${goal.completedAt ? 'Цель достигнута · ' + showGoalDate(goal.completedAt) : 'Отметь цель как достигнутую, когда результат готов.'}</p>`;
-  }
-  const finished = goal.steps.filter(step => milestone(step) && step.done);
-  const stages = finished.filter(step => step.doneAt && step.doneAt >= since)
+  const steps = goal.steps.filter(step => step.doneAt && step.done && step.doneAt >= since)
     .sort((a,b) => b.doneAt.localeCompare(a.doneAt));
-  return stages.length ? `<ul class="goal-history">${stages.map(step => `<li><time datetime="${safe(step.doneAt)}">${showGoalDate(step.doneAt)}</time><span>${safe(step.text)}</span></li>`).join('')}</ul>`
-    : `<p class="muted">${finished.length ? 'За этот период нет этапов с известной датой завершения.' : 'Отметь этап выполненным, чтобы добавить его в историю.'}</p>`;
+  return completed + (steps.length ? `<ul class="goal-history">${steps.map(step => `<li><time datetime="${safe(step.doneAt)}">${showGoalDate(step.doneAt)}</time><span>${safe(step.text)}</span></li>`).join('')}</ul>`
+    : completed ? '' : '<p class="muted">Здесь будут выполненные шаги и дата достижения цели.</p>');
 }
 
 function goalCard(goal) {
@@ -187,10 +279,10 @@ function goalCard(goal) {
         <button type="button" data-goal-finish-step="${id}" data-step-id="${safe(next.id)}">Выполнено</button>
       </div>` : ''}
       ${goalPace(goal)}
-      ${mode === 'finish' ? `<button type="button" data-goal-complete="${id}">${goal.completedAt ? 'Вернуть в работу' : 'Отметить как достигнутую'}</button>` : ''}
+      <button type="button" data-goal-complete="${id}">${goal.completedAt ? 'Вернуть в работу' : 'Отметить цель достигнутой'}</button>
       <a href="#analytics?goal=${safe(encodeURIComponent(goal.id))}">Посмотреть динамику</a>
     </div>
-    <h3 class="goal-step-title">Шаги · ${done} из ${goal.steps.length}</h3>
+    <h3 class="goal-step-title">Шаги${stages.length || mode === 'number' ? ` · ${done} из ${goal.steps.length}` : ''}</h3>
     <div class="goal-steps">${goal.steps.map(step => goalStepRow(goal,step)).join('')}</div>
     <form class="goal-add-step" data-goal-form="${id}"><input name="step" maxlength="100" required placeholder="Следующий шаг" aria-label="Новый шаг">
       ${mode === 'stages' ? '<label><input name="milestone" type="checkbox"> Этап</label>' : ''}
@@ -202,13 +294,17 @@ function goalCard(goal) {
     ${goalReviewHistory(goal)}</aside>`;
 }
 
-function goalsScreen() {
+function goalsScreen(params) {
+  const goals = goalsInCreationOrder();
+  const active = goals.find(goal => goal.id === params.get('goal')) || goals[0];
   return `<section class="goals-page">
-    <details class="goal-new goal-create" ${state.goals.length ? '' : 'open'}><summary>＋ Новая цель</summary>
+    ${active ? `<nav class="goal-navigation" aria-label="Мои цели">${goals.map(goal =>
+      `<a href="${safe(goalHref(goal.id))}" ${goal === active ? 'aria-current="page"' : ''}>${safe(goal.title)}</a>`).join('')}</nav>` : ''}
+    <details class="goal-new goal-create" ${active ? '' : 'open'}><summary>＋ Новая цель</summary>
     <form id="new-goal-form" class="goal-fields"><label class="goal-template-field">Шаблон
       <select name="template" data-goal-template><option value="">Своя цель</option>${Object.entries(goalTemplates).map(([id,template])=>`<option value="${id}">${template.title}</option>`).join('')}</select>
     </label>${goalFields()}<div class="goal-template-steps" data-goal-template-steps hidden></div><button type="submit" class="primary">Создать цель</button></form></details>
-    <div class="goal-pairs">${state.goals.map(goal => `<div class="goal-pair">${goalCard(goal)}</div>`).join('') || '<p class="muted">Например, сдать домашку, выпустить приложение или прочитать 12 книг.</p>'}</div>
+    ${active ? `<div class="goal-pair">${goalCard(active)}</div>` : '<p class="muted">Например, сдать домашку, выпустить приложение или прочитать 12 книг.</p>'}
   </section>`;
 }
 
@@ -270,22 +366,36 @@ function goalsSubmit(event) {
   if (creating || data.editGoal) {
     const title = fields.title.value.trim();
     const criterion = fields.criterion.value.trim();
-    if (!title || (creating && !criterion)) return;
-    const mode = fields.mode.value;
-    const goal = creating ? {id:crypto.randomUUID(),steps:[]} : state.goals.find(item => item.id === data.editGoal);
-    if (!goal) return;
-    const target = fields.target.valueAsNumber;
+    if (!title || (creating && !criterion)) {
+      const field = title ? fields.criterion : fields.title;
+      field.value = '';
+      field.reportValidity();
+      return;
+    }
+    const goal = state.goals.find(item => item.id === data.editGoal);
+    if (!creating && !goal) return;
+    const mode = creating ? (fields.target.matches(':disabled') ? 'stages' : 'number') : goalMode(goal);
+    const target = fields.target?.valueAsNumber;
     if (mode === 'number' && !Number.isFinite(target)) return;
-    Object.assign(goal,{title, criterion, mode, why:fields.why.value.trim(), date:fields.date.value});
-    if (mode === 'number') Object.assign(goal,{target,unit:fields.unit.value.trim(),
+    const updates = {title, criterion, mode, why:fields.why.value.trim(), date:fields.date.value};
+    if (mode === 'number') Object.assign(updates,{target,unit:fields.unit.value.trim(),
       startDate:fields.startDate.value, startValue:Number.isFinite(fields.startValue.valueAsNumber) ? fields.startValue.valueAsNumber : undefined});
     if (creating) {
-      goal.steps = [...form.querySelectorAll('[name="templateStep"]')].map(input => input.value.trim()).filter(Boolean)
+      const steps = [...form.querySelectorAll('[name="templateStep"]')].map(input => input.value.trim()).filter(Boolean)
         .map(text => ({id:crypto.randomUUID(),text,done:false,milestone:mode === 'stages'}));
-      state.goals.unshift(goal);
+      const created = {id:crypto.randomUUID(),steps,...updates};
+      const goals = [created, ...state.goals];
+      if (!save({...state,goals})) return;
+      state.goals = goals;
+      location.hash = goalHref(created.id);
+      feedback('Цель добавлена');
+      return;
     }
+    if (!saveGoalChange(goal,updates)) return;
     editGoalId = null;
-    message = creating ? 'Цель добавлена' : 'Цель обновлена';
+    render();
+    feedback('Цель обновлена');
+    return;
   } else if (data.goalMeasure) {
     const goal = state.goals.find(item => item.id === data.goalMeasure);
     const value = fields.value.valueAsNumber, date = fields.date.value;
@@ -325,6 +435,22 @@ function goalsSubmit(event) {
 
 function goalsClick(button) {
   const d = button.dataset;
+  const habitGoalId = d.goalAddHabit || d.goalEditHabit || d.goalUnlinkHabit;
+  if (habitGoalId) {
+    const goal = state.goals.find(item => item.id === habitGoalId);
+    if (!goal) return true;
+    if (d.goalAddHabit) {
+      openEditor('habit',key(today),{goalId:goal.id});
+    } else if (d.goalEditHabit) {
+      const habit = goalHabits(goal).find(item => item.id === d.habitId);
+      if (habit) openEditor('habit',key(today),{habit, goalContext:goal.id});
+    } else if (saveGoalChange(goal,goalHabitLink(goalHabitIds(goal).filter(id => id !== d.habitId)))) {
+      render();
+      focusGoalHabit(goal.id);
+      feedback('Привычка отвязана от цели');
+    }
+    return true;
+  }
   if (d.goalPlanStep || d.goalFinishStep) {
     const stepId = CSS.escape(d.stepId);
     if (d.goalPlanStep) {
@@ -362,7 +488,19 @@ function goalsClick(button) {
   }
   if (d.goalDelete) {
     if (!confirm('Удалить эту цель, её шаги и историю?')) return true;
-    state.goals = state.goals.filter(goal => goal.id !== d.goalDelete);
+    const index = state.goals.findIndex(goal => goal.id === d.goalDelete);
+    const goals = state.goals.filter(goal => goal.id !== d.goalDelete);
+    if (index < 0 || !save({...state,goals})) return true;
+    state.goals = goals;
+    goalReviewWeeks.delete(d.goalDelete);
+    closeGoalEditors();
+    const next = goalHref((goals[index - 1] || goals[index])?.id);
+    if (location.hash !== next) location.replace(next);
+    else {
+      render();
+      $('view').querySelector('.goal-create > summary')?.focus();
+    }
+    return true;
   } else {
     const goal = state.goals.find(item => item.id === (d.stepDelete || d.goalComplete || d.measureDelete));
     if (!goal) return false;
@@ -373,8 +511,13 @@ function goalsClick(button) {
       if (!confirm('Удалить этот замер?')) return true;
       goal.measurements = goal.measurements.filter(item => item.id !== d.measureId);
     } else {
-      goal.completedAt = goal.completedAt ? '' : key(today);
-      if (goal.completedAt) feedback('Цель достигнута');
+      const completedAt = goal.completedAt ? '' : key(today);
+      if (saveGoalChange(goal,{completedAt})) {
+        render();
+        $('view').querySelector(`[data-goal-complete="${CSS.escape(goal.id)}"]`)?.focus({preventScroll:true});
+        feedback(completedAt ? 'Цель достигнута' : 'Цель снова в работе');
+      }
+      return true;
     }
   }
   if (save()) render();
@@ -385,6 +528,8 @@ function goalsChange(target) {
   const {goalStep, goalSchedule, stepId} = target.dataset;
   if (target.hasAttribute('data-goal-template')) {
     const template = goalTemplates[target.value];
+    const previous = goalTemplates[target.dataset.previousTemplate];
+    target.dataset.previousTemplate = target.value;
     const fields = target.form.elements;
     const steps = target.form.querySelector('[data-goal-template-steps]');
     steps.hidden = !template;
@@ -392,20 +537,24 @@ function goalsChange(target) {
     if (template) {
       fields.title.value = template.title;
       fields.criterion.value = template.criterion;
-      fields.mode.value = template.mode;
-      fields.target.value = template.target ?? '';
-      fields.unit.value = template.unit || '';
-      goalsChange(fields.mode);
+    } else if (previous) {
+      if (fields.title.value === previous.title) fields.title.value = '';
+      if (fields.criterion.value === previous.criterion) fields.criterion.value = '';
     }
+    const numberFields = target.form.querySelector('.goal-number-fields');
+    numberFields.hidden = numberFields.disabled = !template?.target;
+    fields.target.value = template?.target ?? '';
+    fields.unit.value = template?.unit ?? '';
     return true;
   }
   if (target.dataset.goalHabit) {
     const goal = state.goals.find(item=>item.id === target.dataset.goalHabit);
-    if (goal && (!target.value || state.habits.some(habit=>habit.id === target.value)) &&
-      saveGoalChange(goal,{habitId:target.value})) {
+    const habit = state.habits.find(item => item.id === target.value);
+    if (goal && habit && saveGoalChange(goal,goalHabitLink([...goalHabitIds(goal),habit.id]))) {
       render();
-      $('view').querySelector(`[data-goal-habit="${CSS.escape(goal.id)}"]`)?.focus({preventScroll:true});
-    }
+      focusGoalHabit(goal.id,habit.id);
+      feedback('Привычка связана с целью');
+    } else target.value = '';
     return true;
   }
   if (target.dataset.goalReviewWeek) {
@@ -413,13 +562,6 @@ function goalsChange(target) {
     goalReviewWeeks.set(id,target.value);
     render();
     $('view').querySelector(`[data-goal-review-week="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
-    return true;
-  }
-  if (target.hasAttribute('data-goal-mode')) {
-    const number = target.value === 'number';
-    target.form.querySelector('.goal-number-fields').hidden = !number;
-    target.form.elements.target.disabled = !number;
-    target.form.elements.target.required = number;
     return true;
   }
   if (target.id === 'analytics-goal') {
@@ -446,23 +588,26 @@ function goalsChange(target) {
 
 function goalAnalytics(params) {
   const requested = params.get('goal');
-  const goal = state.goals.find(item => item.id === requested) || state.goals[0];
+  const goals = goalsInCreationOrder();
+  const goal = goals.find(item => item.id === requested) || goals[0];
   const empty = '<p class="muted">Создай первую цель, чтобы увидеть её прогресс.</p>';
   if (!goal) return `<section class="panel goal-analysis">${empty}<a href="#goals">Перейти к целям</a></section>`;
-  const since = key(shift(today, 1 - goalAnalyticsDays));
+  const dates = Array.from({length:goalAnalyticsDays},(_,index) => shift(today,1 - goalAnalyticsDays + index));
+  const since = key(dates[0]);
   const measurements = goalMeasures(goal).filter(item => item.date >= since);
   const finish = goalMode(goal) === 'finish';
   const completed = goal.steps.filter(step => step.done && step.doneAt >= since).length;
   const late = goal.steps.filter(step => !step.done && step.date && step.date < key(today)).length;
   return `<section class="panel goal-analysis">
-    <div class="goal-analysis-toolbar"><label>Цель <select id="analytics-goal">${state.goals.map(item => `<option value="${safe(item.id)}" ${item.id === goal.id ? 'selected' : ''}>${safe(item.title)}</option>`).join('')}</select></label>
+    <div class="goal-analysis-toolbar"><label>Цель <select id="analytics-goal">${goals.map(item => `<option value="${safe(item.id)}" ${item.id === goal.id ? 'selected' : ''}>${safe(item.title)}</option>`).join('')}</select></label>
       <div class="orbit-range">${[7,30].map(days => `<button type="button" data-goal-period="${days}" aria-pressed="${days === goalAnalyticsDays}">${days === 7 ? 'Неделя' : 'Месяц'}</button>`).join('')}</div></div>
     <h2>${safe(goal.title)}</h2><p class="goal-analysis-result">${safe(goalResult(goal))}</p>
     ${goal.date ? `<p>Срок · ${showGoalDate(goal.date)}</p>` : ''}
     ${!finish || goal.steps.length ? `<p>Шагов за период · ${completed} выполнено. Просрочено · ${late}.</p>` : ''}
     ${goalPace(goal)}
     ${goalMode(goal) === 'number' && measurements.length ? goalMeasureChart(goal, measurements, since) : ''}
-    ${goalHistory(goal,since)}${goalReviewHistory(goal,since)}<a href="#goals">Открыть цели</a>
+    ${goalHabitAnalytics(goal,dates)}
+    ${goalHistory(goal,since)}${goalReviewHistory(goal,since)}<a href="${safe(goalHref(goal.id))}">Открыть цель</a>
   </section>`;
 }
 
