@@ -77,9 +77,65 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 CREATE INDEX IF NOT EXISTS tasks_added_idx ON tasks (user_id, added_order);
 
+CREATE TABLE IF NOT EXISTS goals (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id text NOT NULL,
+    details jsonb NOT NULL,
+    added_order bigint GENERATED ALWAYS AS IDENTITY,
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    PRIMARY KEY (user_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS goal_steps (
+    user_id uuid NOT NULL,
+    goal_id text NOT NULL,
+    id text NOT NULL,
+    text text NOT NULL CHECK (char_length(text) BETWEEN 1 AND 100),
+    scheduled_date date,
+    done boolean NOT NULL DEFAULT false,
+    completed_date date CHECK (completed_date IS NULL OR done),
+    milestone boolean,
+    added_order bigint GENERATED ALWAYS AS IDENTITY,
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    PRIMARY KEY (user_id, goal_id, id),
+    FOREIGN KEY (user_id, goal_id) REFERENCES goals (user_id, id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS goal_steps_calendar_idx ON goal_steps (user_id, scheduled_date)
+    WHERE scheduled_date IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS imported_goal_records (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    goal_id text NOT NULL,
+    step_id text NOT NULL,
+    PRIMARY KEY (user_id, goal_id, step_id)
+);
+
 CREATE TABLE IF NOT EXISTS imported_planner_records (
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     record_kind text NOT NULL CHECK (record_kind IN ('event', 'task')),
     legacy_id text NOT NULL,
     PRIMARY KEY (user_id, record_kind, legacy_id)
+);
+
+CREATE TABLE IF NOT EXISTS habits (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id text NOT NULL,
+    name text NOT NULL,
+    days smallint[] NOT NULL CHECK (days <@ ARRAY[0,1,2,3,4,5,6]::smallint[]),
+    created_date date,
+    color text NOT NULL DEFAULT '',
+    description text NOT NULL DEFAULT '',
+    trigger text NOT NULL DEFAULT '',
+    done_dates date[] NOT NULL DEFAULT '{}',
+    paused_dates date[] NOT NULL DEFAULT '{}',
+    added_order bigint GENERATED ALWAYS AS IDENTITY,
+    version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
+    PRIMARY KEY (user_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS imported_habit_records (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    habit_id text NOT NULL,
+    PRIMARY KEY (user_id, habit_id)
 );

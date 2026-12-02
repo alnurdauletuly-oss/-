@@ -21,25 +21,32 @@ type jospatBackup struct {
 	Format  string `json:"format"`
 	Version int    `json:"version"`
 	Data    struct {
-		Events    []eventInput `json:"events"`
-		Tasks     []backupTask `json:"tasks"`
-		TaskOrder string       `json:"taskOrder"`
+		Events    []eventInput  `json:"events"`
+		Tasks     []backupTask  `json:"tasks"`
+		Goals     []backupGoal  `json:"goals"`
+		Habits    []backupHabit `json:"habits"`
+		TaskOrder string        `json:"taskOrder"`
 	} `json:"data"`
 }
 
 type backupIssue struct {
-	Code     string `json:"error"`
-	Section  string `json:"section,omitempty"`
-	Position int    `json:"position,omitempty"`
-	ID       string `json:"id,omitempty"`
-	ParentID string `json:"parentId,omitempty"`
+	Code         string `json:"error"`
+	Section      string `json:"section,omitempty"`
+	Position     int    `json:"position,omitempty"`
+	ID           string `json:"id,omitempty"`
+	ParentID     string `json:"parentId,omitempty"`
+	GoalPosition int    `json:"goalPosition,omitempty"`
 }
 
 func (b *jospatBackup) validate() *backupIssue {
 	if b.Format != "jospat-backup" || b.Version != 1 || b.Data.Events == nil || b.Data.Tasks == nil {
 		return &backupIssue{Code: "unsupported_backup"}
 	}
-	if len(b.Data.Events)+len(b.Data.Tasks) > backupRecordLimit {
+	count := len(b.Data.Events) + len(b.Data.Tasks) + len(b.Data.Goals) + len(b.Data.Habits)
+	for _, goal := range b.Data.Goals {
+		count += len(goal.Steps)
+	}
+	if count > backupRecordLimit {
 		return &backupIssue{Code: "too_many_backup_records"}
 	}
 	if b.Data.TaskOrder != "" && !validTaskOrder(b.Data.TaskOrder) {
@@ -73,7 +80,10 @@ func (b *jospatBackup) validate() *backupIssue {
 		item.task.Done = *item.Done
 		item.Version = 0
 	}
-	return nil
+	if issue := validateBackupGoals(b.Data.Goals); issue != nil {
+		return issue
+	}
+	return validateBackupHabits(b.Data.Habits)
 }
 
 type importCount struct {
@@ -85,6 +95,9 @@ type importResult struct {
 	Events            importCount `json:"events"`
 	Tasks             importCount `json:"tasks"`
 	Subtasks          importCount `json:"subtasks"`
+	Goals             importCount `json:"goals"`
+	GoalSteps         importCount `json:"goalSteps"`
+	Habits            importCount `json:"habits"`
 	FeaturedConflicts int         `json:"featuredConflicts"`
 	TaskOrderImported bool        `json:"taskOrderImported"`
 }
@@ -188,6 +201,13 @@ func importPlannerBackup(ctx context.Context, tx pgx.Tx, userID string, backup j
 		SELECT $1::text::uuid,'event',id FROM unnest($2::text[]) AS id
 		UNION ALL SELECT $1::text::uuid,'task',id FROM unnest($3::text[]) AS id
 		ON CONFLICT (user_id,record_kind,legacy_id) DO NOTHING`, userID, processedEvents, processedTasks)
+	if err != nil {
+		return result, nil, err
+	}
+	if err := importBackupHabits(ctx, tx, userID, backup.Data.Habits, &result.Habits); err != nil {
+		return result, nil, err
+	}
+	err = importBackupGoals(ctx, tx, userID, backup.Data.Goals, &result)
 	return result, nil, err
 }
 
