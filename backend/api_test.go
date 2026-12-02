@@ -32,7 +32,7 @@ func testAPI(t *testing.T) (apiRequest, func(string) *http.Cookie) {
 	return request, login
 }
 
-func testAPIWithMail(t *testing.T) (apiRequest, func(string) *http.Cookie, func(string, string) authMessage, *pgxpool.Pool) {
+func testAPIWithMail(t *testing.T, wrappers ...func(http.Handler) http.Handler) (apiRequest, func(string) *http.Cookie, func(string, string) authMessage, *pgxpool.Pool) {
 	t.Helper()
 	url := os.Getenv("JOSPAT_TEST_DATABASE_URL")
 	if url == "" {
@@ -106,6 +106,9 @@ func testAPIWithMail(t *testing.T) (apiRequest, func(string) *http.Cookie, func(
 		}
 	}
 	handler := app.routes()
+	for _, wrap := range wrappers {
+		handler = wrap(handler)
+	}
 	request := func(method, path, body string, cookie *http.Cookie, version string, expected int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)

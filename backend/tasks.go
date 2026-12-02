@@ -12,6 +12,11 @@ import (
 
 func (app *application) listTasks(w http.ResponseWriter, r *http.Request, account user) {
 	day, today := r.URL.Query().Get("date"), r.URL.Query().Get("today")
+	from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+	if (from != "" || to != "") && (!validDate(from) || !validDate(to) || from > to || day != "" || today != "") {
+		fail(w, http.StatusBadRequest, "invalid_date_range")
+		return
+	}
 	if day != "" && !validDate(day) || today != "" && (day == "" || !validDate(today)) {
 		fail(w, http.StatusBadRequest, "invalid_task_date")
 		return
@@ -23,7 +28,7 @@ func (app *application) listTasks(w http.ResponseWriter, r *http.Request, accoun
 		return
 	}
 	defer tx.Rollback(ctx)
-	planner, err := loadPlanner(ctx, tx, account.ID)
+	planner, err := loadPlannerRange(ctx, tx, account.ID, from, to)
 	if err != nil {
 		databaseError(w, "load planner", err)
 		return

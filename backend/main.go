@@ -37,6 +37,13 @@ func main() {
 }
 
 func run() error {
+	command := ""
+	if len(os.Args) == 2 {
+		command = os.Args[1]
+	}
+	if len(os.Args) > 2 || len(os.Args) == 2 && command != "migrate" && command != "preview" {
+		return errors.New("usage: jospat [migrate|preview]")
+	}
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		return errors.New("DATABASE_URL is required")
@@ -53,17 +60,17 @@ func run() error {
 	if err := db.Ping(startup); err != nil {
 		return errors.New("could not connect to PostgreSQL")
 	}
-	if len(os.Args) == 2 && os.Args[1] == "migrate" {
+	if command == "migrate" {
 		return migrate(startup, db)
-	}
-	if len(os.Args) != 1 {
-		return errors.New("usage: jospat [migrate]")
 	}
 	addr := os.Getenv("JOSPAT_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
 	secureCookies := os.Getenv("JOSPAT_INSECURE_DEV") != "1"
+	if command == "preview" && secureCookies {
+		return errors.New("preview requires JOSPAT_INSECURE_DEV=1")
+	}
 	if !secureCookies {
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
@@ -80,9 +87,23 @@ func run() error {
 	}
 	app := &application{db: db, secureCookies: secureCookies, passwordSlots: make(chan struct{}, 4),
 		trustedProxies: proxies, authMailJobs: make(chan authMailJob, 64)}
+	handler := app.routes()
+	if command == "preview" {
+		root, err := os.OpenRoot("..")
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		index, err := root.Stat("index.html")
+		if err != nil || !index.Mode().IsRegular() {
+			return errors.New("run preview from the backend directory next to the project's index.html")
+		}
+		handler = previewHandler(root, handler)
+		log.Printf("JOSPAT preview: http://%s/#calendar", addr)
+	}
 	go app.deliverAuthMail(ctx, sender)
 	go app.cleanupAuth(ctx)
-	server := &http.Server{Addr: addr, Handler: app.routes(), ReadHeaderTimeout: 5 * time.Second,
+	server := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	stopped := make(chan struct{})
 	go func() {

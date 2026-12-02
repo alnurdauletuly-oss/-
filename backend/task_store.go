@@ -14,6 +14,10 @@ func lockPlanner(ctx context.Context, tx pgx.Tx, userID string) error {
 }
 
 func loadPlanner(ctx context.Context, tx pgx.Tx, userID string) (*taskPlanner, error) {
+	return loadPlannerRange(ctx, tx, userID, "", "")
+}
+
+func loadPlannerRange(ctx context.Context, tx pgx.Tx, userID, from, to string) (*taskPlanner, error) {
 	p := &taskPlanner{tasks: []task{}}
 	err := tx.QueryRow(ctx, `SELECT COALESCE(
 		(SELECT task_order FROM planner_preferences WHERE user_id=$1::text::uuid),'priority')`,
@@ -24,7 +28,9 @@ func loadPlanner(ctx context.Context, tx pgx.Tx, userID string) (*taskPlanner, e
 	rows, err := tx.Query(ctx, `SELECT id,name,to_char(task_date,'YYYY-MM-DD'),
 		COALESCE(CASE WHEN extract(second FROM task_time)=0 THEN left(task_time::text,5) ELSE task_time::text END,''),
 		COALESCE(parent_id,''),project,priority,done,done_late,featured,manual_order,
-		COALESCE(copied_from_task_id,''),version FROM tasks WHERE user_id=$1::text::uuid ORDER BY added_order`, userID)
+		COALESCE(copied_from_task_id,''),version FROM tasks WHERE user_id=$1::text::uuid
+		AND (NULLIF($2,'') IS NULL OR task_date BETWEEN NULLIF($2,'')::date AND NULLIF($3,'')::date)
+		ORDER BY added_order`, userID, from, to)
 	if err != nil {
 		return nil, err
 	}

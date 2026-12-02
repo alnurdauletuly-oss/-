@@ -1,0 +1,12 @@
+.calendar-api-panel {
+  padding: 20px 22px;
+}
+
+.calendar-api-panel form {
+  max-width: 360px;
+}
+
+.calendar-api-panel button,
+.calendar-api-panel [role="status"]:not(:empty) {
+  margin-top: 10px;
+}
