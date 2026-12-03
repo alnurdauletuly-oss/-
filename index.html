@@ -3,14 +3,17 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#05080A"><title>JOSPAT · Моё пространство</title>
+  <script defer src="workspace-api.js"></script>
   <link rel="stylesheet" href="style.css?v=notes-1"><link rel="stylesheet" href="theme.css?v=planet-rotate3d"><link rel="stylesheet" href="workspace.css?v=star-jar"><script defer src="hub.js?v=focus-room"></script><script defer src="journal.js?v=goals-journal"></script><script defer src="mind.js?v=linked-habits"></script><script defer src="goals.js?v=goal-views"></script><script defer src="today.js?v=goal-views"></script><script defer src="habits.js?v=habit-orbit"></script><script defer src="planner.js?v=focus-room"></script><script defer src="space.js?v=arrival-ramp"></script><script defer src="backup.js?v=habit-orbit"></script><script defer src="planet.js?v=arrival-ramp"></script><script defer src="interactions.js?v=notes-1"></script><script defer src="note-files.js?v=notes-1"></script><script defer src="notes.js?v=notes-1"></script><script defer src="focus-audio.js?v=focus-scenes"></script><script defer src="focus.js?v=star-jar"></script><script defer src="progress-jar.js?v=star-jar"></script><script defer src="avoidance.js?v=habit-orbit"></script><script defer src="support.js?v=1"></script><script defer src="app.js?v=support"></script>
   <link rel="stylesheet" href="support.css?v=1">
+  <meta name="jospat-workspace-api" content="off">
+  <link rel="stylesheet" href="calendar-api.css">
 </head>
 <body>
   <div class="site-nav">
     <a class="brand" href="#home" aria-label="JOSPAT — все разделы">jospat<span>.</span></a>
     <nav class="site-links" aria-label="Навигация"><a href="#tasks">Задачи</a><a href="#calendar">Календарь</a><a href="#goals">Цели</a><a href="#sections">Все разделы</a><a class="site-focus" href="#focus">Фокус</a></nav>
-    <div class="identity"><span class="avatar">А</span><span>Алинур</span><button type="button" id="open-backup" title="Резервная копия" aria-label="Резервная копия"><span aria-hidden="true">↓</span> Копия</button></div>
+    <div class="identity"><span class="avatar" id="account-avatar">А</span><span id="account-name">Алинур</span><button type="button" id="open-backup" title="Резервная копия" aria-label="Резервная копия"><span aria-hidden="true">↓</span> Копия</button></div>
   </div>
   <nav class="mobile-nav" aria-label="Основные разделы">
     <a href="#home"><span aria-hidden="true">⌂</span>Сегодня</a>
@@ -25,7 +28,7 @@
     <header><div><h1 id="title"></h1></div><button id="primary" class="primary"></button></header>
     <section class="toolbar"><h2 id="period"></h2><div class="controls"><button id="prev" aria-label="Предыдущий период">‹</button><button id="current">Сегодня</button><button id="next" aria-label="Следующий период">›</button></div></section>
     <section id="view" tabindex="-1"></section>
-    <p id="status" role="status"></p>
+    <p id="status" role="status"></p><p id="workspace-sync" role="status" hidden></p>
     <footer class="app-footer">
       <span>JOSPAT · Поддержка</span>
       <nav aria-label="Помощь"><a href="#support">Контакты и помощь</a><a id="report-problem" href="#support?type=bug">Сообщить об ошибке</a></nav>
@@ -72,6 +75,8 @@
     <input type="file" id="backup-file" accept=".json,application/json">
     <p id="backup-status" role="status"></p>
     <button type="button" id="backup-restore" class="primary" hidden>Заменить данные этой копией</button>
+    <button type="button" id="backup-browser-import" hidden>Перенести записи из этого браузера</button>
+    <button type="button" id="workspace-logout" hidden>Выйти из аккаунта</button>
   </dialog>
   <button type="button" id="focus-badge" class="focus-badge" hidden></button>
   <div id="workspace-feedback" class="workspace-feedback" role="status" aria-live="polite"></div>

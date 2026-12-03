@@ -43,6 +43,7 @@ function seed() {
   }));
 }
 function save(data = state) {
+  if (workspaceAPI.enabled) return workspaceAPI.save(data);
   try {
     localStorage.setItem(storageKey, JSON.stringify(data));
     return true;
@@ -51,7 +52,7 @@ function save(data = state) {
     return false;
   }
 }
-try {
+if (!workspaceAPI.enabled) try {
   const saved = JSON.parse(localStorage.getItem(storageKey));
   if (saved && Array.isArray(saved.habits) && Array.isArray(saved.tasks)) state={...saved, events:Array.isArray(saved.events)?saved.events:[], notes:Array.isArray(saved.notes)?saved.notes:[], journal:saved.journal&&typeof saved.journal==='object'?saved.journal:{}, maps:Array.isArray(saved.maps)?saved.maps:[], goals:Array.isArray(saved.goals)?saved.goals:[]};
   else { seed(); save(); }
@@ -128,10 +129,26 @@ function calendar() {
   const composing = calendarTaskDraft === selected;
   const selectedSteps = steps.filter(({step}) => step.date === selected);
   const goalRows = selectedSteps.map(({goal, step}) => `<label class="calendar-task calendar-goal">
-    ${goalStepCheckbox(goal, step)}<span>${safe(step.text)}<small>${safe(goal.title)}</small></span>
+    ${goalStepCheckbox(goal, step)}
+    <span>${safe(step.text)}<small>${safe(goal.title)}</small></span>
   </label>`).join('');
   const events=state.events.filter(event=>event.date===selected).sort((a,b)=>a.time.localeCompare(b.time));
-  return `<div class="calendar">${cells.join('')}</div><section class="panel calendar-detail" id="calendar-detail" tabindex="-1"><div class="panel-head"><div><h2>${fmt(focusDate,{weekday:'long',day:'numeric',month:'long'})}</h2><small>События, задачи и шаги к целям</small></div><div class="calendar-add">${composing ? '' : `<button data-calendar-task="${selected}">＋ Задача</button>`}<button class="primary" data-add-event="${selected}">＋ Событие</button></div></div><div class="event-list">${events.length?events.map(event=>`<div class="event-row"><time>${safe(event.time)}</time><span>${safe(event.name)}</span><button data-delete-event="${safe(event.id)}" aria-label="Удалить событие ${safe(event.name)}">×</button></div>`).join(''):'<p class="muted">Пока нет событий. Добавь важное на этот день.</p>'}</div>${composing ? taskComposer(selected) : ''}${goalRows}${state.tasks.filter(task=>task.date===selected).map(task=>`<label class="calendar-task"><input class="check" type="checkbox" data-task="${safe(task.id)}" ${task.done?'checked':''}>${safe(task.name)}</label>`).join('')}</section>`;
+  const actions = `<div class="calendar-add">
+    ${composing ? '' : `<button data-calendar-task="${selected}">＋ Задача</button>`}
+    <button class="primary" data-add-event="${selected}">＋ Событие</button>
+  </div>`;
+  const eventRows = events.map(event => `<div class="event-row">
+    <time>${safe(event.time)}</time><span>${safe(event.name)}</span>
+    <button data-delete-event="${safe(event.id)}" aria-label="Удалить событие ${safe(event.name)}">×</button>
+  </div>`).join('') || '<p class="muted">Пока нет событий. Добавь важное на этот день.</p>';
+  const taskRows = state.tasks.filter(task => task.date === selected).map(task => `<label class="calendar-task">
+    <input class="check" type="checkbox" data-task="${safe(task.id)}" ${task.done?'checked':''}>
+    ${safe(task.name)}
+  </label>`).join('');
+  return `<div class="calendar">${cells.join('')}</div><section class="panel calendar-detail" id="calendar-detail" tabindex="-1">
+    <div class="panel-head"><div><h2>${fmt(focusDate,{weekday:'long',day:'numeric',month:'long'})}</h2><small>События, задачи и шаги к целям</small></div>${actions}</div>
+    <div class="event-list">${eventRows}</div>${composing ? taskComposer(selected) : ''}${goalRows}${taskRows}
+  </section>`;
 }
 function render() {
   const now = new Date();
@@ -145,6 +162,7 @@ function render() {
   if(route==='weekly'){location.replace('#habits');return;}
   const module = modules.find(item => item.id === route);
   screen = Object.hasOwn(screens, route) || module || route === 'support' ? route : 'home';
+  const locked = workspaceAPI.enabled && !workspaceAPI.ready();
   const isCore = Object.hasOwn(screens, screen);
   const isHome = screen === 'home';
   const isAvoidance = screen === 'habits' && params.get('view') === 'avoidance';
@@ -164,8 +182,15 @@ function render() {
   $('today').hidden=isHome;
   $('title').textContent = isHome ? 'Сегодня' : screen === 'support' ? 'Поддержка' : screens[screen] || module.title;
   if (typeof supportReportLink === 'function') $('report-problem').href = supportReportLink(screen === 'support' ? params.get('from') : screen);
-  $('primary').hidden = isAvoidance || (!isCore && screen !== 'notes' && screen !== 'tasks');
-  document.querySelector('.toolbar').hidden = isAvoidance || (!isCore && (screen !== 'analytics' || params.has('goal')));
+  $('primary').hidden = locked || isAvoidance || (!isCore && screen !== 'notes' && screen !== 'tasks');
+  document.querySelector('.toolbar').hidden = locked || isAvoidance || (!isCore && (screen !== 'analytics' || params.has('goal')));
+  $('open-backup').disabled = locked;
+  if (workspaceAPI.enabled) {
+    const email = workspaceAPI.ready() ? workspaceAPI.email() : '';
+    $('account-name').textContent = email ? email.split('@')[0] : 'Аккаунт';
+    $('account-name').title = email || '';
+    $('account-avatar').textContent = email ? email[0].toUpperCase() : '•';
+  }
   $('primary').textContent = screen === 'habits' ? '＋ Привычка' : screen==='notes'?'＋ Новая заметка':screen==='tasks'?'＋ Задача':'＋ Событие';
   $('today').textContent = fmt(today, { weekday: 'long', day: 'numeric', month: 'long' });
   const days = week(focusDate);
@@ -187,7 +212,7 @@ function render() {
   };
   mindSuspendEdit();
   const horizontal = $('orbit-scroll')?.scrollLeft;
-  $('view').innerHTML = views[screen]();
+  $('view').innerHTML = locked && screen !== 'support' ? workspaceAPI.panel() : views[screen]();
   mindResumeEdit();
   updateFocusPanel();
   updateFocusAmbience();
@@ -449,6 +474,7 @@ startCloseDay();
 startBackup();
 startMindEditing();
 startMindPan();
+workspaceAPI.start();
 if (location.hash === '#sections') requestAnimationFrame(focusSections);
 
 if (typeof createPlanet === 'function') {

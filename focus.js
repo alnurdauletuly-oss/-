@@ -74,7 +74,7 @@ function setFocusStatus(message) {
 
 function saveFocus(changes) {
   if (!save({...state,...changes})) {
-    setFocusStatus('Не удалось сохранить таймер в этом браузере.');
+    setFocusStatus('Не удалось сохранить таймер.');
     return false;
   }
   Object.assign(state,changes);
@@ -223,7 +223,7 @@ function startFocus() {
   });
   $('focus-badge').addEventListener('click',()=>{location.hash = 'focus';});
   window.addEventListener('storage',event=>{
-    if (event.key !== storageKey || !event.newValue) return;
+    if (workspaceAPI.enabled || event.key !== storageKey || !event.newValue) return;
     let data;
     try { data = JSON.parse(event.newValue); } catch { return; }
     if (!data) return;
