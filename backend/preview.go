@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -17,8 +18,11 @@ func previewHandler(root *os.Root, api http.Handler) http.Handler {
 			return
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/")
-		if r.URL.Path == "/" {
+		switch r.URL.Path {
+		case "/":
 			name = "index.html"
+		case "/landing", "/landing/":
+			name = "landing/index.html"
 		}
 		if !previewAsset(name) {
 			http.NotFound(w, r)
@@ -27,6 +31,11 @@ func previewHandler(root *os.Root, api http.Handler) http.Handler {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path == "/landing" {
+			target := url.URL{Path: "/landing/", RawQuery: r.URL.RawQuery}
+			http.Redirect(w, r, target.String(), http.StatusPermanentRedirect)
 			return
 		}
 		file, err := root.Open(name)
@@ -61,7 +70,7 @@ func previewAsset(name string) bool {
 		return false
 	}
 	switch name {
-	case "index.html", "style.css", "theme.css", "workspace.css", "support.css", "app.js",
+	case "index.html", "landing/index.html", "style.css", "theme.css", "workspace.css", "support.css", "app.js",
 		"calendar-api.css", "workspace-api.js",
 		"hub.js", "journal.js", "mind.js", "goals.js", "today.js", "habits.js", "planner.js", "space.js",
 		"backup.js", "planet.js", "interactions.js", "note-files.js", "notes.js", "focus-audio.js",

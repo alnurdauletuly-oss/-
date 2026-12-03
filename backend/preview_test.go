@@ -22,9 +22,10 @@ func TestPreviewServesOnlySiteAndAPI(t *testing.T) {
 		status int
 	}{
 		{"/", 200}, {"/style.css", 200}, {"/progress-jar.js", 200},
+		{"/landing", 308}, {"/landing/", 200}, {"/landing/index.html", 200},
 		{"/vendor/note-editor.js", 200}, {"/audio/art/rain.webp", 200}, {"/audio/space-1.mp3", 200},
 		{"/healthz", 204}, {"/api/events", 204},
-		{"/backend/go.mod", 404}, {"/.git/config", 404}, {"/vendor/", 404},
+		{"/backend/go.mod", 404}, {"/.git/config", 404}, {"/vendor/", 404}, {"/landing/.env", 404},
 		{"/audio/%2e%2e/.env", 404}, {"/README.md", 404},
 	} {
 		response := httptest.NewRecorder()
