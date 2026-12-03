@@ -139,3 +139,40 @@ CREATE TABLE IF NOT EXISTS imported_habit_records (
     habit_id text NOT NULL,
     PRIMARY KEY (user_id, habit_id)
 );
+
+ALTER TABLE habits ADD COLUMN IF NOT EXISTS workspace_order integer;
+
+CREATE SEQUENCE IF NOT EXISTS journal_entry_versions AS bigint;
+
+CREATE TABLE IF NOT EXISTS journal_entries (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    entry_date date NOT NULL,
+    details jsonb NOT NULL,
+    version bigint NOT NULL DEFAULT nextval('journal_entry_versions') CHECK (version > 0),
+    PRIMARY KEY (user_id, entry_date)
+);
+
+CREATE TABLE IF NOT EXISTS imported_journal_records (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    entry_date date NOT NULL,
+    PRIMARY KEY (user_id, entry_date)
+);
+
+CREATE TABLE IF NOT EXISTS workspace_extras (
+    user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    data jsonb NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS imported_workspace_records (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    section text NOT NULL,
+    legacy_id text NOT NULL,
+    PRIMARY KEY (user_id, section, legacy_id)
+);
+
+CREATE TABLE IF NOT EXISTS note_files (
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id text NOT NULL,
+    body bytea NOT NULL CHECK (octet_length(body) <= 104857600),
+    PRIMARY KEY (user_id, id)
+);

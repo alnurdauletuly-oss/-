@@ -23,11 +23,12 @@ import (
 var schema string
 
 type application struct {
-	db             *pgxpool.Pool
-	secureCookies  bool
-	passwordSlots  chan struct{}
-	trustedProxies []netip.Prefix
-	authMailJobs   chan authMailJob
+	db              *pgxpool.Pool
+	secureCookies   bool
+	passwordSlots   chan struct{}
+	trustedProxies  []netip.Prefix
+	authMailJobs    chan authMailJob
+	noteUploadSlots chan struct{}
 }
 
 func main() {
@@ -41,8 +42,8 @@ func run() error {
 	if len(os.Args) == 2 {
 		command = os.Args[1]
 	}
-	if len(os.Args) > 2 || len(os.Args) == 2 && command != "migrate" && command != "preview" {
-		return errors.New("usage: jospat [migrate|preview]")
+	if len(os.Args) > 2 || len(os.Args) == 2 && command != "migrate" && command != "preview" && command != "serve" {
+		return errors.New("usage: jospat [migrate|preview|serve]")
 	}
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
@@ -86,9 +87,9 @@ func run() error {
 		return err
 	}
 	app := &application{db: db, secureCookies: secureCookies, passwordSlots: make(chan struct{}, 4),
-		trustedProxies: proxies, authMailJobs: make(chan authMailJob, 64)}
+		trustedProxies: proxies, authMailJobs: make(chan authMailJob, 64), noteUploadSlots: make(chan struct{}, 2)}
 	handler := app.routes()
-	if command == "preview" {
+	if command == "preview" || command == "serve" {
 		root, err := os.OpenRoot("..")
 		if err != nil {
 			return err
@@ -96,10 +97,9 @@ func run() error {
 		defer root.Close()
 		index, err := root.Stat("index.html")
 		if err != nil || !index.Mode().IsRegular() {
-			return errors.New("run preview from the backend directory next to the project's index.html")
+			return errors.New("run from the backend directory next to the project's index.html")
 		}
 		handler = previewHandler(root, handler)
-		log.Printf("JOSPAT preview: http://%s/#calendar", addr)
 	}
 	go app.deliverAuthMail(ctx, sender)
 	go app.cleanupAuth(ctx)
@@ -179,7 +179,15 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("PUT /api/habits/{id}", app.authenticated(app.updateHabit))
 	mux.HandleFunc("DELETE /api/habits/{id}", app.authenticated(app.deleteHabit))
 	mux.HandleFunc("PATCH /api/habits/{id}/days/{date}", app.authenticated(app.changeHabitDay))
+	mux.HandleFunc("GET /api/journal", app.authenticated(app.listJournal))
+	mux.HandleFunc("GET /api/journal/{id}", app.authenticated(app.getJournalEntry))
+	mux.HandleFunc("PUT /api/journal/{id}", app.authenticated(app.putJournalEntry))
+	mux.HandleFunc("DELETE /api/journal/{id}", app.authenticated(app.deleteJournalEntry))
 	mux.HandleFunc("POST /api/import/jospat", app.authenticated(app.importBackup))
+	mux.HandleFunc("GET /api/workspace", app.authenticated(app.getWorkspace))
+	mux.HandleFunc("PUT /api/workspace", app.authenticated(app.putWorkspace))
+	mux.HandleFunc("GET /api/note-files/{id}", app.authenticated(app.getNoteFile))
+	mux.HandleFunc("PUT /api/note-files/{id}", app.authenticated(app.putNoteFile))
 	guard := http.NewCrossOriginProtection()
 	guard.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusForbidden, "cross_origin_request")

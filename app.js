@@ -43,6 +43,7 @@ function seed() {
   }));
 }
 function save(data = state) {
+  if (workspaceAPI.enabled) return workspaceAPI.save(data);
   try {
     localStorage.setItem(storageKey, JSON.stringify(data));
     return true;
@@ -51,7 +52,7 @@ function save(data = state) {
     return false;
   }
 }
-try {
+if (!workspaceAPI.enabled) try {
   const saved = JSON.parse(localStorage.getItem(storageKey));
   if (saved && Array.isArray(saved.habits) && Array.isArray(saved.tasks)) state={...saved, events:Array.isArray(saved.events)?saved.events:[], notes:Array.isArray(saved.notes)?saved.notes:[], journal:saved.journal&&typeof saved.journal==='object'?saved.journal:{}, maps:Array.isArray(saved.maps)?saved.maps:[], goals:Array.isArray(saved.goals)?saved.goals:[]};
   else { seed(); save(); }
@@ -114,39 +115,34 @@ function notesScreen() {
 function calendar() {
   const first=new Date(focusDate.getFullYear(),focusDate.getMonth(),1,12);
   const last=new Date(first.getFullYear(),first.getMonth()+1,0,12);
-  const serverCalendar = calendarAPI.enabled;
-  const month = serverCalendar ? calendarAPI.month(key(first), key(last)) : {
-    events:state.events, tasks:state.tasks, steps:goalSteps()
-  };
-  if (!month) return calendarAPI.panel();
-  const {steps} = month;
+  const steps = goalSteps();
   const cells=weekdays.map(d=>`<div class="weekday">${d}</div>`);
   for (let i=0;i<weekday(first);i++) cells.push('<div class="calendar-blank"></div>');
   for (let n=1;n<=last.getDate();n++) {
     const date=shift(first,n-1), day=key(date);
-    const events=month.events.filter(event=>event.date===day).sort((a,b)=>a.time.localeCompare(b.time));
-    const tasks=month.tasks.filter(task=>task.date===day);
+    const events=state.events.filter(event=>event.date===day).sort((a,b)=>a.time.localeCompare(b.time));
+    const tasks=state.tasks.filter(task=>task.date===day);
     const daySteps = steps.filter(({ step }) => step.date === day);
     cells.push(`<button aria-pressed="${day===key(focusDate)}" class="${day===key(focusDate)?'chosen':''} ${day===key(today)?'is-today':''}" data-day="${day}" aria-label="${short(date)}, событий: ${events.length}, задач: ${tasks.length}, шагов: ${daySteps.length}"><span class="calendar-date">${n}</span>${events.slice(0,3).map(event=>`<span class="event-chip">${safe(event.time)} ${safe(event.name)}</span>`).join('')}${events.length>3?`<small>Ещё ${events.length-3}</small>`:''}${tasks.length?`<small>Задачи: ${tasks.length}</small>`:''}${daySteps.length ? `<small class="calendar-goal-count">Шаги: ${daySteps.length}</small>` : ''}</button>`);
   }
   const selected=key(focusDate);
-  const composing = !serverCalendar && calendarTaskDraft === selected;
+  const composing = calendarTaskDraft === selected;
   const selectedSteps = steps.filter(({step}) => step.date === selected);
   const goalRows = selectedSteps.map(({goal, step}) => `<label class="calendar-task calendar-goal">
-    ${serverCalendar ? `<input class="check" type="checkbox" disabled ${step.done?'checked':''}>` : goalStepCheckbox(goal, step)}
+    ${goalStepCheckbox(goal, step)}
     <span>${safe(step.text)}<small>${safe(goal.title)}</small></span>
   </label>`).join('');
-  const events=month.events.filter(event=>event.date===selected).sort((a,b)=>a.time.localeCompare(b.time));
-  const actions = serverCalendar ? '<small>Только просмотр</small>' : `<div class="calendar-add">
+  const events=state.events.filter(event=>event.date===selected).sort((a,b)=>a.time.localeCompare(b.time));
+  const actions = `<div class="calendar-add">
     ${composing ? '' : `<button data-calendar-task="${selected}">＋ Задача</button>`}
     <button class="primary" data-add-event="${selected}">＋ Событие</button>
   </div>`;
   const eventRows = events.map(event => `<div class="event-row">
     <time>${safe(event.time)}</time><span>${safe(event.name)}</span>
-    ${serverCalendar ? '' : `<button data-delete-event="${safe(event.id)}" aria-label="Удалить событие ${safe(event.name)}">×</button>`}
-  </div>`).join('') || `<p class="muted">${serverCalendar ? 'На этот день нет событий.' : 'Пока нет событий. Добавь важное на этот день.'}</p>`;
-  const taskRows = month.tasks.filter(task => task.date === selected).map(task => `<label class="calendar-task">
-    <input class="check" type="checkbox" ${serverCalendar ? 'disabled' : `data-task="${safe(task.id)}"`} ${task.done?'checked':''}>
+    <button data-delete-event="${safe(event.id)}" aria-label="Удалить событие ${safe(event.name)}">×</button>
+  </div>`).join('') || '<p class="muted">Пока нет событий. Добавь важное на этот день.</p>';
+  const taskRows = state.tasks.filter(task => task.date === selected).map(task => `<label class="calendar-task">
+    <input class="check" type="checkbox" data-task="${safe(task.id)}" ${task.done?'checked':''}>
     ${safe(task.name)}
   </label>`).join('');
   return `<div class="calendar">${cells.join('')}</div><section class="panel calendar-detail" id="calendar-detail" tabindex="-1">
@@ -166,7 +162,7 @@ function render() {
   if(route==='weekly'){location.replace('#habits');return;}
   const module = modules.find(item => item.id === route);
   screen = Object.hasOwn(screens, route) || module || route === 'support' ? route : 'home';
-  if (screen !== 'calendar' && calendarAPI.enabled) calendarAPI.reset();
+  const locked = workspaceAPI.enabled && !workspaceAPI.ready();
   const isCore = Object.hasOwn(screens, screen);
   const isHome = screen === 'home';
   const isAvoidance = screen === 'habits' && params.get('view') === 'avoidance';
@@ -186,8 +182,15 @@ function render() {
   $('today').hidden=isHome;
   $('title').textContent = isHome ? 'Сегодня' : screen === 'support' ? 'Поддержка' : screens[screen] || module.title;
   if (typeof supportReportLink === 'function') $('report-problem').href = supportReportLink(screen === 'support' ? params.get('from') : screen);
-  $('primary').hidden = isAvoidance || (screen === 'calendar' && calendarAPI.enabled) || (!isCore && screen !== 'notes' && screen !== 'tasks');
-  document.querySelector('.toolbar').hidden = isAvoidance || (!isCore && (screen !== 'analytics' || params.has('goal')));
+  $('primary').hidden = locked || isAvoidance || (!isCore && screen !== 'notes' && screen !== 'tasks');
+  document.querySelector('.toolbar').hidden = locked || isAvoidance || (!isCore && (screen !== 'analytics' || params.has('goal')));
+  $('open-backup').disabled = locked;
+  if (workspaceAPI.enabled) {
+    const email = workspaceAPI.ready() ? workspaceAPI.email() : '';
+    $('account-name').textContent = email ? email.split('@')[0] : 'Аккаунт';
+    $('account-name').title = email || '';
+    $('account-avatar').textContent = email ? email[0].toUpperCase() : '•';
+  }
   $('primary').textContent = screen === 'habits' ? '＋ Привычка' : screen==='notes'?'＋ Новая заметка':screen==='tasks'?'＋ Задача':'＋ Событие';
   $('today').textContent = fmt(today, { weekday: 'long', day: 'numeric', month: 'long' });
   const days = week(focusDate);
@@ -209,7 +212,7 @@ function render() {
   };
   mindSuspendEdit();
   const horizontal = $('orbit-scroll')?.scrollLeft;
-  $('view').innerHTML = views[screen]();
+  $('view').innerHTML = locked && screen !== 'support' ? workspaceAPI.panel() : views[screen]();
   mindResumeEdit();
   updateFocusPanel();
   updateFocusAmbience();
@@ -471,6 +474,7 @@ startCloseDay();
 startBackup();
 startMindEditing();
 startMindPan();
+workspaceAPI.start();
 if (location.hash === '#sections') requestAnimationFrame(focusSections);
 
 if (typeof createPlanet === 'function') {

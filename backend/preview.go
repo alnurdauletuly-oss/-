@@ -47,8 +47,8 @@ func previewHandler(root *os.Root, api http.Handler) http.Handler {
 				http.Error(w, "Could not read site", http.StatusInternalServerError)
 				return
 			}
-			page = bytes.Replace(page, []byte(`<meta name="jospat-calendar-api" content="off">`),
-				[]byte(`<meta name="jospat-calendar-api" content="on">`), 1)
+			page = bytes.Replace(page, []byte(`<meta name="jospat-workspace-api" content="off">`),
+				[]byte(`<meta name="jospat-workspace-api" content="on">`), 1)
 			http.ServeContent(w, r, info.Name(), info.ModTime(), bytes.NewReader(page))
 			return
 		}
@@ -62,7 +62,7 @@ func previewAsset(name string) bool {
 	}
 	switch name {
 	case "index.html", "style.css", "theme.css", "workspace.css", "support.css", "app.js",
-		"calendar-api.css", "calendar-api.js",
+		"calendar-api.css", "workspace-api.js",
 		"hub.js", "journal.js", "mind.js", "goals.js", "today.js", "habits.js", "planner.js", "space.js",
 		"backup.js", "planet.js", "interactions.js", "note-files.js", "notes.js", "focus-audio.js",
 		"focus.js", "progress-jar.js", "avoidance.js", "support.js", "vendor/note-editor.js":

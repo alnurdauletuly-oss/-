@@ -17,16 +17,21 @@ type backupTask struct {
 	Done *bool `json:"done"`
 }
 
+type backupData struct {
+	Events    []eventInput                   `json:"events"`
+	Tasks     []backupTask                   `json:"tasks"`
+	Goals     []backupGoal                   `json:"goals"`
+	Habits    []backupHabit                  `json:"habits"`
+	Journal   map[string]*backupJournalEntry `json:"journal"`
+	TaskOrder string                         `json:"taskOrder"`
+	workspaceExtras
+}
+
 type jospatBackup struct {
-	Format  string `json:"format"`
-	Version int    `json:"version"`
-	Data    struct {
-		Events    []eventInput  `json:"events"`
-		Tasks     []backupTask  `json:"tasks"`
-		Goals     []backupGoal  `json:"goals"`
-		Habits    []backupHabit `json:"habits"`
-		TaskOrder string        `json:"taskOrder"`
-	} `json:"data"`
+	Format    string            `json:"format"`
+	Version   int               `json:"version"`
+	Data      backupData        `json:"data"`
+	NoteFiles map[string]string `json:"noteFiles"`
 }
 
 type backupIssue struct {
@@ -42,7 +47,7 @@ func (b *jospatBackup) validate() *backupIssue {
 	if b.Format != "jospat-backup" || b.Version != 1 || b.Data.Events == nil || b.Data.Tasks == nil {
 		return &backupIssue{Code: "unsupported_backup"}
 	}
-	count := len(b.Data.Events) + len(b.Data.Tasks) + len(b.Data.Goals) + len(b.Data.Habits)
+	count := len(b.Data.Events) + len(b.Data.Tasks) + len(b.Data.Goals) + len(b.Data.Habits) + len(b.Data.Journal)
 	for _, goal := range b.Data.Goals {
 		count += len(goal.Steps)
 	}
@@ -83,7 +88,13 @@ func (b *jospatBackup) validate() *backupIssue {
 	if issue := validateBackupGoals(b.Data.Goals); issue != nil {
 		return issue
 	}
-	return validateBackupHabits(b.Data.Habits)
+	if issue := validateBackupHabits(b.Data.Habits); issue != nil {
+		return issue
+	}
+	if issue := validateBackupJournal(b.Data.Journal); issue != nil {
+		return issue
+	}
+	return b.Data.workspaceExtras.validate()
 }
 
 type importCount struct {
@@ -92,14 +103,16 @@ type importCount struct {
 }
 
 type importResult struct {
-	Events            importCount `json:"events"`
-	Tasks             importCount `json:"tasks"`
-	Subtasks          importCount `json:"subtasks"`
-	Goals             importCount `json:"goals"`
-	GoalSteps         importCount `json:"goalSteps"`
-	Habits            importCount `json:"habits"`
-	FeaturedConflicts int         `json:"featuredConflicts"`
-	TaskOrderImported bool        `json:"taskOrderImported"`
+	Events            importCount           `json:"events"`
+	Tasks             importCount           `json:"tasks"`
+	Subtasks          importCount           `json:"subtasks"`
+	Goals             importCount           `json:"goals"`
+	GoalSteps         importCount           `json:"goalSteps"`
+	Habits            importCount           `json:"habits"`
+	Journal           importCount           `json:"journal"`
+	Workspace         workspaceImportResult `json:"workspace,omitzero"`
+	FeaturedConflicts int                   `json:"featuredConflicts"`
+	TaskOrderImported bool                  `json:"taskOrderImported"`
 }
 
 func (app *application) importBackup(w http.ResponseWriter, r *http.Request, account user) {
@@ -107,6 +120,7 @@ func (app *application) importBackup(w http.ResponseWriter, r *http.Request, acc
 	if !readJSONBody(w, r, &backup, backupBodyLimit, false) {
 		return
 	}
+	backup.Data.FocusRun = nil
 	if issue := backup.validate(); issue != nil {
 		respond(w, http.StatusUnprocessableEntity, issue)
 		return
@@ -124,6 +138,13 @@ func (app *application) importBackup(w http.ResponseWriter, r *http.Request, acc
 		} else {
 			databaseError(w, "lock planner for import", err)
 		}
+		return
+	}
+	if issue, err := saveBackupNoteFiles(ctx, tx, account.ID, backup); err != nil {
+		databaseError(w, "import note files", err)
+		return
+	} else if issue != nil {
+		respond(w, http.StatusUnprocessableEntity, issue)
 		return
 	}
 	result, issue, err := importPlannerBackup(ctx, tx, account.ID, backup)
@@ -207,7 +228,12 @@ func importPlannerBackup(ctx context.Context, tx pgx.Tx, userID string, backup j
 	if err := importBackupHabits(ctx, tx, userID, backup.Data.Habits, &result.Habits); err != nil {
 		return result, nil, err
 	}
-	err = importBackupGoals(ctx, tx, userID, backup.Data.Goals, &result)
+	if err := importBackupGoals(ctx, tx, userID, backup.Data.Goals, &result); err != nil {
+		return result, nil, err
+	}
+	if err = importBackupJournal(ctx, tx, userID, backup.Data.Journal, &result.Journal); err == nil {
+		result.Workspace, err = importWorkspaceExtras(ctx, tx, userID, backup.Data.workspaceExtras)
+	}
 	return result, nil, err
 }
 

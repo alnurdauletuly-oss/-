@@ -14,7 +14,7 @@ const legacyPlannerCopy = `{
 			{"id":"task-child","parentId":"task-0","name":"Проверить план","date":"2026-11-29","done":true,"doneLate":true,"time":"09:00","manualOrder":0,"copiedFromTaskId":"deleted-original"},
 			{"id":"task-0","name":"План","date":"2026-11-29","done":false,"featured":true,"priority":2,"project":"Учёба","manualOrder":1}
 		],
-		"taskOrder":"manual","habits":[],"notes":[{"title":"Личная запись"}],"journal":{"2026-11-29":{"thoughts":"Личные данные"}}
+		"taskOrder":"manual","habits":[],"journal":{"2026-11-29":{"thoughts":"Личные данные"}}
 	},
 	"noteFiles":{"example-file":"YQ=="}
 }`
@@ -27,6 +27,7 @@ func TestLegacyPlannerImport(t *testing.T) {
 	var result importResult
 	if err := json.Unmarshal(initial.Body.Bytes(), &result); err != nil || result != (importResult{
 		Events: importCount{Created: 1}, Tasks: importCount{Created: 1}, Subtasks: importCount{Created: 1}, TaskOrderImported: true,
+		Journal: importCount{Created: 1},
 	}) {
 		t.Fatalf("unexpected import result: %s (%v)", initial.Body, err)
 	}
@@ -48,6 +49,7 @@ func TestLegacyPlannerImport(t *testing.T) {
 	repeat := request("POST", "/api/import/jospat", legacyPlannerCopy, owner, "", 200)
 	if err := json.Unmarshal(repeat.Body.Bytes(), &result); err != nil || result != (importResult{
 		Events: importCount{Skipped: 1}, Tasks: importCount{Skipped: 1}, Subtasks: importCount{Skipped: 1},
+		Journal: importCount{Skipped: 1},
 	}) {
 		t.Fatalf("repeat created duplicates: %s (%v)", repeat.Body, err)
 	}

@@ -116,7 +116,9 @@ func testAPIWithMail(t *testing.T, wrappers ...func(http.Handler) http.Handler) 
 		if cookie != nil {
 			req.AddCookie(cookie)
 		}
-		if version != "" {
+		if version == "*" {
+			req.Header.Set("If-None-Match", version)
+		} else if version != "" {
 			req.Header.Set("If-Match", version)
 		}
 		res := httptest.NewRecorder()

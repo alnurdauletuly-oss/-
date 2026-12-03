@@ -1,6 +1,10 @@
 const maxNoteFileSize = 100 * 1024 * 1024;
 let noteFileDatabase;
 
+function noteFilePath(id) {
+  return '/note-files/' + encodeURIComponent(id);
+}
+
 function openNoteFiles() {
   noteFileDatabase ??= new Promise((resolve, reject) => {
     const request = indexedDB.open('jospat-note-files', 1);
@@ -16,6 +20,14 @@ function openNoteFiles() {
 }
 
 async function writeNoteFiles(entries, removals = []) {
+  if (workspaceAPI.enabled) {
+    for (const [id,file] of entries) {
+      await workspaceAPI.request(noteFilePath(id), {
+        method:'PUT', headers:{'Content-Type':'application/octet-stream'}, body:file
+      });
+    }
+    return;
+  }
   if (!entries.length && !removals.length) return;
   const db = await openNoteFiles();
   await new Promise((resolve, reject) => {
@@ -28,7 +40,10 @@ async function writeNoteFiles(entries, removals = []) {
   });
 }
 
-async function readNoteFile(id) {
+async function readNoteFile(id, local = false) {
+  if (workspaceAPI.enabled && !local) {
+    return (await workspaceAPI.request(noteFilePath(id))).blob();
+  }
   const db = await openNoteFiles();
   return new Promise((resolve, reject) => {
     const request = db.transaction('files').objectStore('files').get(id);
@@ -68,7 +83,10 @@ function noteAttachmentView(node, view, getPos) {
   const download = document.createElement('a');
   download.textContent = 'Скачать';
   download.download = name;
-  download.hidden = true;
+  download.hidden = !workspaceAPI.enabled;
+  if (workspaceAPI.enabled) {
+    download.href = '/api' + noteFilePath(id) + '?' + new URLSearchParams({filename:name});
+  }
   const remove = document.createElement('button');
   remove.type = 'button';
   remove.textContent = '×';
@@ -83,32 +101,38 @@ function noteAttachmentView(node, view, getPos) {
   dom.append(info);
   let url;
   let destroyed = false;
-  readNoteFile(id).then(file => {
-    if (destroyed) return;
-    if (!(file instanceof Blob)) throw new Error('Missing attachment');
-    url = URL.createObjectURL(file);
-    download.href = url;
-    download.hidden = false;
-    if (/^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i.test(mime)) {
-      const preview = document.createElement('img');
-      preview.alt = name;
-      preview.loading = 'lazy';
-      preview.src = url;
-      preview.addEventListener('error', () => preview.remove(), {once:true});
-      dom.prepend(preview);
-    } else if (/^video\//i.test(mime)) {
-      const preview = document.createElement('video');
-      if (!preview.canPlayType(mime)) return;
-      preview.controls = true;
-      preview.playsInline = true;
-      preview.preload = 'metadata';
-      preview.src = url;
-      preview.addEventListener('error', () => preview.remove(), {once:true});
-      dom.prepend(preview);
+  let preview;
+  if (/^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i.test(mime)) {
+    preview = document.createElement('img');
+    preview.alt = name;
+    preview.loading = 'lazy';
+  } else if (/^video\//i.test(mime)) {
+    const video = document.createElement('video');
+    if (video.canPlayType(mime)) {
+      preview = video;
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
     }
-  }).catch(() => {
-    if (!destroyed) status.textContent = 'Файл недоступен в этом браузере';
-  });
+  }
+  if (!workspaceAPI.enabled || preview) {
+    readNoteFile(id).then(file => {
+      if (destroyed) return;
+      if (!(file instanceof Blob)) throw new Error('Missing attachment');
+      url = URL.createObjectURL(workspaceAPI.enabled ? new Blob([file], {type:mime}) : file);
+      if (!workspaceAPI.enabled) {
+        download.href = url;
+        download.hidden = false;
+      }
+      if (preview) {
+        preview.addEventListener('error', () => preview.remove(), {once:true});
+        preview.src = url;
+        dom.prepend(preview);
+      }
+    }).catch(() => {
+      if (!destroyed) status.textContent = 'Файл недоступен';
+    });
+  }
   return {
     dom, stopEvent:() => true, ignoreMutation:() => true,
     destroy() {
@@ -148,7 +172,7 @@ async function addNoteFiles(note, files) {
     }
     if (allowed.length !== files.length) feedback('Добавлены файлы размером до 100 МБ');
   } catch {
-    feedback('Не удалось сохранить вложения в браузере');
+    feedback('Не удалось сохранить вложения');
   }
 }
 
@@ -161,12 +185,12 @@ function noteFileBase64(blob) {
   });
 }
 
-async function exportNoteFiles(notes) {
+async function exportNoteFiles(notes, local = false) {
   const ids = new Set();
   visitNoteFiles(notes, attrs => ids.add(attrs.id));
   const files = {};
   for (const id of ids) {
-    const blob = await readNoteFile(id);
+    const blob = await readNoteFile(id, local);
     if (!(blob instanceof Blob)) throw new Error('Missing attachment');
     Object.defineProperty(files,id,{value:await noteFileBase64(blob), enumerable:true});
   }
@@ -187,11 +211,11 @@ async function restoreNoteFiles(notes, files = {}) {
     if (typeof Uint8Array.fromBase64 === 'function') {
       const bytes = Uint8Array.fromBase64(body);
       if (bytes.length !== attrs.size) throw new Error('Invalid attachment size');
-      copied.set(attrs.id, [crypto.randomUUID(), new Blob([bytes], {type:attrs.mime})]);
+      copied.set(attrs.id, [workspaceAPI.enabled ? attrs.id : crypto.randomUUID(), new Blob([bytes], {type:attrs.mime})]);
     } else {
       const binary = atob(body);
       if (binary.length !== attrs.size) throw new Error('Invalid attachment size');
-      copied.set(attrs.id, [crypto.randomUUID(), new Blob([Uint8Array.from(binary, char => char.charCodeAt(0))], {type:attrs.mime})]);
+      copied.set(attrs.id, [workspaceAPI.enabled ? attrs.id : crypto.randomUUID(), new Blob([Uint8Array.from(binary, char => char.charCodeAt(0))], {type:attrs.mime})]);
     }
     attrs.id = copied.get(attrs.id)[0];
   });

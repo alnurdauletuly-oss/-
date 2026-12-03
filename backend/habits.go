@@ -53,7 +53,7 @@ func habitInsertArgs(userID, id string, details habitDetails, done, paused []str
 }
 
 func (app *application) listHabits(w http.ResponseWriter, r *http.Request, account user) {
-	app.listRecordJSON(w, r, `SELECT `+habitJSON+` FROM habits WHERE user_id=$1::text::uuid ORDER BY added_order`, account.ID)
+	app.listRecordJSON(w, r, `SELECT `+habitJSON+` FROM habits WHERE user_id=$1::text::uuid ORDER BY workspace_order NULLS LAST,added_order`, account.ID)
 }
 
 func (app *application) getHabit(w http.ResponseWriter, r *http.Request, account user) {

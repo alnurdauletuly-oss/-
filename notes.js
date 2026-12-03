@@ -270,7 +270,7 @@ async function mountNoteEditor() {
       },
       click(view, event) {
         const link = event.target.closest('a[href]');
-        if (!link || event.metaKey || event.ctrlKey) return false;
+        if (!link || link.hasAttribute('download') || event.metaKey || event.ctrlKey) return false;
         event.preventDefault();
         return true;
       }

@@ -5,7 +5,11 @@ function parseBackup(text) {
   const file = JSON.parse(text);
   if (file?.format !== backupFormat || file.version !== backupVersion) return null;
 
-  const data = file.data;
+  const data = file.data && {...file.data};
+  if (data) {
+    for (const field of ['habits','notes','maps','goals']) data[field] ??= [];
+    data.journal ??= {};
+  }
   const object = value => value && typeof value === 'object' && !Array.isArray(value);
   const string = value => typeof value === 'string';
   const date = value => {
@@ -79,10 +83,16 @@ function startBackup() {
   const status = $('backup-status');
   const restore = $('backup-restore');
   const exportButton = $('backup-export');
+  const importBrowser = $('backup-browser-import');
   let candidate = null;
   let revision = 0;
 
-  $('open-backup').addEventListener('click', () => dialog.showModal());
+  $('open-backup').addEventListener('click', () => {
+    $('workspace-logout').hidden = !workspaceAPI.enabled;
+    importBrowser.hidden = !workspaceAPI.enabled || !readBrowserCopy();
+    restore.textContent = workspaceAPI.enabled ? 'Импортировать копию' : 'Заменить данные этой копией';
+    dialog.showModal();
+  });
   $('backup-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
     revision++;
@@ -131,7 +141,8 @@ function startBackup() {
     }
     candidate = contents;
     const {data} = contents;
-    status.textContent = `${file.name}. Привычки — ${data.habits.length}, задачи — ${data.tasks.length}, записи дневника — ${Object.keys(data.journal).length}. Текущие данные будут заменены.`;
+    status.textContent = `${file.name}. Привычки — ${data.habits.length}, задачи — ${data.tasks.length}, записи дневника — ${Object.keys(data.journal).length}. ` +
+      (workspaceAPI.enabled ? 'Существующие записи сохранятся.' : 'Текущие данные будут заменены.');
     restore.hidden = false;
   });
 
@@ -142,8 +153,14 @@ function startBackup() {
     const {noteFiles} = candidate;
     restore.disabled = true;
     fileInput.disabled = true;
+    importBrowser.disabled = true;
+    $('workspace-logout').disabled = true;
     try {
       const ids = await restoreNoteFiles(data.notes, noteFiles);
+      if (workspaceAPI.enabled) {
+        if (attempt === revision && dialog.open) await finishServerImport(data);
+        return;
+      }
       if (attempt !== revision || !dialog.open || !save(data)) {
         await writeNoteFiles([], ids);
         if (attempt === revision && dialog.open) status.textContent = 'Восстановить копию не удалось. Текущие данные сохранены.';
@@ -161,10 +178,48 @@ function startBackup() {
       render();
       $('status').textContent = 'Резервная копия восстановлена.';
     } catch {
-      if (attempt === revision) status.textContent = 'Восстановить копию не удалось. Проверь файл и доступное место в браузере.';
+      if (attempt === revision) status.textContent = workspaceAPI.enabled ? 'Импорт не завершён. Проверь сохранение изменений, подключение и файл копии.' :
+        'Восстановить копию не удалось. Проверь файл и доступное место в браузере.';
     } finally {
       restore.disabled = false;
       fileInput.disabled = false;
+      importBrowser.disabled = false;
+      $('workspace-logout').disabled = false;
+    }
+  });
+
+  function readBrowserCopy() {
+    try {
+      const data = JSON.parse(localStorage.getItem(storageKey));
+      return data && parseBackup(JSON.stringify({format:backupFormat,version:backupVersion,data}));
+    } catch { return null; }
+  }
+
+  async function finishServerImport(data) {
+    const result = await workspaceAPI.importCopy(data);
+    const count = Object.values({...result,...result.workspace});
+    const created = count.reduce((total,item) => total + (item?.created || 0), 0);
+    const skipped = count.reduce((total,item) => total + (item?.skipped || 0), 0);
+    status.textContent = `Импорт завершён. Добавлено ${created}, пропущено ${skipped}.`;
+  }
+
+  importBrowser.addEventListener('click', async () => {
+    const copy = readBrowserCopy();
+    if (!copy || !confirm('Перенести записи из этого браузера в текущий аккаунт?')) return;
+    importBrowser.disabled = restore.disabled = fileInput.disabled = $('workspace-logout').disabled = true;
+    try {
+      const entries = new Set();
+      visitNoteFiles(copy.data.notes, attrs => entries.add(attrs.id));
+      for (const id of entries) {
+        const file = await readNoteFile(id,true);
+        if (!(file instanceof Blob)) throw new Error('Missing local attachment');
+        await writeNoteFiles([[id,file]]);
+      }
+      await finishServerImport(copy.data);
+    } catch {
+      status.textContent = 'Перенос не завершён. Проверь подключение и доступность старых вложений.';
+    } finally {
+      importBrowser.disabled = restore.disabled = fileInput.disabled = $('workspace-logout').disabled = false;
     }
   });
 }
