@@ -1,7 +1,7 @@
 const focusSounds = [
   {id:'rain', title:'Дождь', scene:'Капли за окном', file:'focus-rain.mp3', author:'Snoopy20111', source:'Snoopy20111/sounds/399072'},
   {id:'relax', title:'Релаксация', scene:'Спокойный эмбиент', author:'freelncr', source:'freelncr/sounds/553417'},
-  {id:'space-1', title:'Интерстеллар', scene:'Cornfield Chase · Ханс Циммер', video:'JuSsvM8B4Jc', spotify:'6pWgRkpqVfxnj3WuIcJ7WP'},
+  {id:'space-1', title:'Космос 1', scene:'Туманность', author:'Erokia', source:'Erokia/sounds/386468', license:'by/4.0'},
   {id:'birds', title:'Птицы', scene:'Утренний хор', author:'Simon Spiers', source:'Simon%20Spiers/sounds/516876'},
   {id:'waves', title:'Волны', scene:'Океанский берег', author:'SamsterBirdies', source:'SamsterBirdies/sounds/578524'},
   {id:'wind', title:'Ветер', scene:'Ветер в кронах деревьев', author:'willstepp', source:'willstepp/sounds/188288'},
@@ -19,7 +19,6 @@ let focusPlaybackRevision = 0;
 let focusAudioContext, focusAudioGain;
 let focusFadeTimer = null;
 let focusVolumeTarget = 100;
-let focusVideoPlayer, focusVideoHost, focusVideoScript, focusVideoReady;
 
 function findFocusSound(id) {
   return focusSounds.find(sound => sound.id === id);
@@ -50,7 +49,6 @@ function focusAmbienceScreen() {
         <p id="ambience-status" role="status"></p>
       </div>
     </div>
-    <div id="ambience-video" hidden></div>
     <div class="ambience-library" role="group" aria-label="Выбор фонового звука">
       ${focusSounds.map(sound=>`<button class="ambience-choice" type="button" data-focus-sound="${sound.id}">
         <img src="${focusArt(sound)}" alt="" width="418" height="418" loading="lazy">
@@ -58,15 +56,14 @@ function focusAmbienceScreen() {
       </button>`).join('')}
     </div>
     <div class="ambience-tools">
-      <p><a id="ambience-credit" target="_blank" rel="noopener"></a><span id="ambience-license-label"> · <a id="ambience-license" target="_blank" rel="noopener"></a></span></p>
-      <label class="ambience-volume" id="ambience-volume">Громкость<input id="focus-volume" type="range" min="0" max="100"></label>
+      <p><a id="ambience-credit" target="_blank" rel="noopener"></a> · <a id="ambience-license" target="_blank" rel="noopener"></a></p>
+      <label class="ambience-volume">Громкость<input id="focus-volume" type="range" min="0" max="100"></label>
     </div>
   </section>`;
 }
 
 function updateFocusAmbience() {
   const scene = $('ambience-art');
-  if (focusVideoHost && !focusVideoHost.isConnected) pauseFocusAmbience();
   if (!scene) return;
   const options = focusOptions();
   const sound = findFocusSound(options.sound);
@@ -79,24 +76,21 @@ function updateFocusAmbience() {
   $('ambience-track-title').textContent = sound.title;
   $('ambience-track-scene').textContent = sound.scene;
   const busy = focusPlayback === 'loading';
-  const external = focusPlayback === 'external';
-  $('ambience-play').textContent = busy ? 'Отменить загрузку' : focusPlayback === 'playing' ? 'Пауза' : sound.video ? 'Открыть плеер' : 'Включить звук';
-  $('ambience-status').textContent = busy ? 'Загружаем звук…' : external ? 'Трек в плеере Spotify.' : focusPlayback === 'error' ? 'Не удалось включить звук. Попробуй ещё раз.' : '';
+  $('ambience-play').textContent = busy ? 'Отменить загрузку' : focusPlayback === 'playing' ? 'Пауза' : 'Включить звук';
+  $('ambience-status').textContent = busy ? 'Загружаем звук…' : focusPlayback === 'error' ? 'Не удалось включить звук. Попробуй ещё раз.' : '';
   const credit = $('ambience-credit');
+  credit.href = `https://freesound.org/people/${sound.source}/`;
+  credit.textContent = `${sound.author} · Freesound`;
   const license = $('ambience-license');
-  $('ambience-license-label').hidden = Boolean(sound.video);
-  credit.href = external ? `https://open.spotify.com/track/${sound.spotify}` : sound.video ? `https://www.youtube.com/watch?v=${sound.video}` : `https://freesound.org/people/${sound.source}/`;
-  credit.textContent = external ? 'Ханс Циммер · Spotify' : sound.video ? 'WaterTower Music · YouTube' : `${sound.author} · Freesound`;
   license.href = `https://creativecommons.org/${sound.license ? 'licenses/' + sound.license : 'publicdomain/zero/1.0'}/`;
   license.textContent = sound.license ? 'CC BY ' + sound.license.split('/')[1] : 'CC0';
   $('focus-volume').value = options.volume;
-  $('ambience-volume').hidden = external;
   for (const button of $('view').querySelectorAll('[data-focus-sound]')) {
     button.setAttribute('aria-pressed',button.dataset.focusSound === sound.id);
   }
 }
 
-function setNativeFocusVolume(value, gesture = false) {
+function setFocusOutputVolume(value, gesture = false) {
   const volume = value / 100;
   if (!focusAudioGain) focusTrack.volume = volume;
   if (gesture && focusTrack.volume !== volume && !focusAudioGain) {
@@ -117,12 +111,7 @@ function setNativeFocusVolume(value, gesture = false) {
 
 function applyFocusVolume(value, gesture = false) {
   focusVolumeTarget = value;
-  if (focusFadeTimer !== null || focusPlayback === 'loading') return;
-  if (focusVideoReady) {
-    if (focusPlayback === 'playing') focusVideoPlayer.setVolume(value);
-  } else {
-    setNativeFocusVolume(value, gesture);
-  }
+  if (focusFadeTimer === null && focusPlayback !== 'loading') setFocusOutputVolume(value, gesture);
 }
 
 function stopFocusFade() {
@@ -130,161 +119,45 @@ function stopFocusFade() {
   focusFadeTimer = null;
 }
 
-function startFocusFade(setVolume) {
-  stopFocusFade();
-  setVolume(0);
+function startFocusFade() {
   const start = performance.now();
   focusFadeTimer = setInterval(() => {
     const progress = Math.min(1, (performance.now() - start) / focusFadeDuration);
-    setVolume(Math.round(focusVolumeTarget * progress));
+    setFocusOutputVolume(focusVolumeTarget * progress);
     if (progress === 1) stopFocusFade();
   }, 40);
 }
 
-function loadFocusVideoAPI() {
-  if (window.YT?.Player) return Promise.resolve(window.YT);
-  if (focusVideoScript) return focusVideoScript;
-  focusVideoScript = new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    const finish = (error) => {
-      clearTimeout(timeout);
-      delete window.onYouTubeIframeAPIReady;
-      if (error) {
-        script.remove();
-        focusVideoScript = null;
-        reject(error);
-      } else {
-        resolve(window.YT);
-      }
-    };
-    const timeout = setTimeout(() => finish(new Error('YouTube API timeout')), 10000);
-    window.onYouTubeIframeAPIReady = () => finish();
-    script.src = 'https://www.youtube.com/iframe_api';
-    script.onerror = () => finish(new Error('YouTube API unavailable'));
-    document.head.append(script);
-  });
-  return focusVideoScript;
-}
-
-function closeFocusVideo() {
-  const host = focusVideoHost;
-  focusVideoHost = null;
-  focusVideoReady = false;
-  focusVideoPlayer?.destroy();
-  focusVideoPlayer = null;
-  if (host) {
-    host.replaceChildren();
-    host.hidden = true;
-  }
-}
-
-function openFocusSpotify(sound) {
-  const host = $('ambience-video');
-  focusPlaybackRevision++;
-  stopFocusFade();
-  closeFocusVideo();
-  if (!host) return;
-  focusVideoHost = host;
-  const player = document.createElement('iframe');
-  player.className = 'ambience-spotify';
-  player.title = 'Spotify — Cornfield Chase';
-  player.src = `https://open.spotify.com/embed/track/${sound.spotify}`;
-  player.allow = 'encrypted-media';
-  host.replaceChildren(player);
-  host.hidden = false;
-  focusPlayback = 'external';
-  updateFocusAmbience();
-  host.scrollIntoView({block:'nearest'});
-}
-
-async function openFocusVideo(sound, revision) {
-  const host = $('ambience-video');
-  focusVideoHost = host;
-  const YT = await loadFocusVideoAPI();
-  if (revision !== focusPlaybackRevision || !host.isConnected) return;
-  const target = document.createElement('div');
-  host.replaceChildren(target);
-  host.hidden = false;
-  host.scrollIntoView({block:'nearest'});
-  focusVideoPlayer = new YT.Player(target, {
-    videoId: sound.video,
-    playerVars: {playsinline:1, origin:location.origin, loop:1, playlist:sound.video},
-    events: {
-      onReady({target:player}) {
-        if (revision !== focusPlaybackRevision) return;
-        player.setVolume(0);
-        focusVideoReady = true;
-        focusPlayback = 'paused';
-        updateFocusAmbience();
-      },
-      onStateChange({data, target:player}) {
-        if (revision !== focusPlaybackRevision) return;
-        if (data === YT.PlayerState.PLAYING && focusPlayback !== 'playing') {
-          focusPlayback = 'playing';
-          startFocusFade(value => player.setVolume(value));
-        } else if (data === YT.PlayerState.PAUSED || data === YT.PlayerState.ENDED) {
-          focusPlayback = 'paused';
-          stopFocusFade();
-          player.setVolume(0);
-        }
-        updateFocusAmbience();
-      },
-      onError() {
-        if (revision !== focusPlaybackRevision) return;
-        openFocusSpotify(sound);
-      },
-    },
-  });
-}
-
 function pauseFocusAmbience() {
-  focusPlaybackRevision++;
   stopFocusFade();
-  closeFocusVideo();
+  focusPlaybackRevision++;
   focusTrack.pause();
   focusPlayback = 'paused';
   updateFocusAmbience();
 }
 
 async function toggleFocusAmbience(id) {
-  const sound = findFocusSound(id);
-  if (!sound) return;
-  if (sound.video && (focusPlayback === 'external' || (focusVideoReady && focusPlayback === 'paused'))) {
-    focusVideoHost.scrollIntoView({block:'nearest'});
-    return;
-  }
   if (loadedFocusSound === id && (focusPlayback === 'playing' || focusPlayback === 'loading')) {
     pauseFocusAmbience();
     return;
   }
+  const sound = findFocusSound(id);
+  if (!sound) return;
   const revision = ++focusPlaybackRevision;
   stopFocusFade();
-  closeFocusVideo();
-  const reload = loadedFocusSound !== id || focusPlayback === 'error';
-  loadedFocusSound = id;
+  if (loadedFocusSound !== id || focusPlayback === 'error') {
+    focusTrack.src = `audio/${sound.file || id + '.mp3'}`;
+    loadedFocusSound = id;
+  }
   focusVolumeTarget = focusOptions().volume;
+  setFocusOutputVolume(0, true);
   focusPlayback = 'loading';
   updateFocusAmbience();
-  if (sound.video) {
-    focusTrack.pause();
-    focusTrack.removeAttribute('src');
-    try {
-      await openFocusVideo(sound, revision);
-    } catch {
-      if (revision !== focusPlaybackRevision) return;
-      openFocusSpotify(sound);
-    }
-    return;
-  }
-  if (reload) {
-    focusTrack.src = `audio/${sound.file || id + '.mp3'}`;
-  }
-  setNativeFocusVolume(0,true);
   try {
     await focusTrack.play();
     if (revision !== focusPlaybackRevision) return;
     focusPlayback = 'playing';
-    startFocusFade(setNativeFocusVolume);
+    startFocusFade();
   } catch {
     if (revision !== focusPlaybackRevision) return;
     focusPlayback = 'error';
@@ -328,14 +201,14 @@ function startFocusAmbience() {
     if (!saveFocusAmbience({volume:event.target.valueAsNumber})) syncFocusAmbienceSettings();
   });
   focusTrack.addEventListener('pause',()=>{
-    if (!focusVideoHost && !findFocusSound(loadedFocusSound)?.video && focusTrack.paused && focusPlayback === 'playing') {
+    if (focusTrack.paused && focusPlayback === 'playing') {
       stopFocusFade();
       focusPlayback = 'paused';
       updateFocusAmbience();
     }
   });
   focusTrack.addEventListener('error',()=>{
-    if (!focusTrack.error || focusPlayback !== 'playing' || findFocusSound(loadedFocusSound)?.video) return;
+    if (!focusTrack.error || focusPlayback !== 'playing') return;
     stopFocusFade();
     focusPlayback = 'error';
     updateFocusAmbience();
