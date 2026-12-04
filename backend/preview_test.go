@@ -16,7 +16,7 @@ func TestPreviewServesOnlySiteAndAPI(t *testing.T) {
 	defer root.Close()
 	handler := previewHandler(root, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
-	}))
+	}), false, false)
 	for _, test := range []struct {
 		path   string
 		status int
@@ -43,7 +43,7 @@ func TestPreviewCalendarAPI(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = root.Close() })
 	request, login, _, _ := testAPIWithMail(t, func(api http.Handler) http.Handler {
-		handler := previewHandler(root, api)
+		handler := previewHandler(root, api, false, false)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.Header.Set("Origin", "http://"+r.Host)
 			handler.ServeHTTP(w, r)

@@ -176,3 +176,19 @@ CREATE TABLE IF NOT EXISTS note_files (
     body bytea NOT NULL CHECK (octet_length(body) <= 104857600),
     PRIMARY KEY (user_id, id)
 );
+
+CREATE TABLE IF NOT EXISTS analytics_events (
+    id uuid PRIMARY KEY,
+    visitor uuid NOT NULL,
+    visit uuid NOT NULL,
+    site text NOT NULL,
+    section text NOT NULL,
+    kind text NOT NULL,
+    seconds integer NOT NULL CHECK (seconds BETWEEN 0 AND 60),
+    bridge uuid,
+    device text NOT NULL,
+    source text NOT NULL,
+    occurred bigint NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS analytics_events_occurred_idx ON analytics_events (occurred, id);
