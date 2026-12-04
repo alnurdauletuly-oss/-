@@ -29,6 +29,9 @@ type application struct {
 	trustedProxies  []netip.Prefix
 	authMailJobs    chan authMailJob
 	noteUploadSlots chan struct{}
+	analytics       *analyticsForwarder
+	analyticsLocal  bool
+	moderatorToken  string
 }
 
 func main() {
@@ -86,8 +89,21 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	analytics, err := newAnalyticsForwarder(os.Getenv("JOSPAT_ANALYTICS_URL"), !secureCookies)
+	if err != nil {
+		return err
+	}
+	analyticsLocal := os.Getenv("JOSPAT_ANALYTICS_ENABLED") == "1"
+	moderatorToken := os.Getenv("JOSPAT_MODERATOR_ANALYTICS_TOKEN")
+	if analyticsLocal && analytics != nil {
+		return errors.New("choose JOSPAT_ANALYTICS_ENABLED or JOSPAT_ANALYTICS_URL")
+	}
+	if analyticsLocal && secureCookies && len(moderatorToken) < 32 {
+		return errors.New("JOSPAT_MODERATOR_ANALYTICS_TOKEN must have at least 32 characters")
+	}
 	app := &application{db: db, secureCookies: secureCookies, passwordSlots: make(chan struct{}, 4),
-		trustedProxies: proxies, authMailJobs: make(chan authMailJob, 64), noteUploadSlots: make(chan struct{}, 2)}
+		trustedProxies: proxies, authMailJobs: make(chan authMailJob, 64), noteUploadSlots: make(chan struct{}, 2),
+		analytics: analytics, analyticsLocal: analyticsLocal, moderatorToken: moderatorToken}
 	handler := app.routes()
 	if command == "preview" || command == "serve" {
 		root, err := os.OpenRoot("..")
@@ -99,7 +115,7 @@ func run() error {
 		if err != nil || !index.Mode().IsRegular() {
 			return errors.New("run from the backend directory next to the project's index.html")
 		}
-		handler = previewHandler(root, handler)
+		handler = previewHandler(root, handler, analytics != nil || analyticsLocal, analyticsLocal && !secureCookies)
 	}
 	go app.deliverAuthMail(ctx, sender)
 	go app.cleanupAuth(ctx)
@@ -188,6 +204,12 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("PUT /api/workspace", app.authenticated(app.putWorkspace))
 	mux.HandleFunc("GET /api/note-files/{id}", app.authenticated(app.getNoteFile))
 	mux.HandleFunc("PUT /api/note-files/{id}", app.authenticated(app.putNoteFile))
+	if app.analyticsLocal {
+		mux.HandleFunc("POST /api/analytics/events", app.storeAnalytics)
+		mux.HandleFunc("GET /api/moderator/analytics", app.getModeratorAnalytics)
+	} else if app.analytics != nil {
+		mux.HandleFunc("POST /api/analytics/events", app.analytics.receive)
+	}
 	guard := http.NewCrossOriginProtection()
 	guard.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusForbidden, "cross_origin_request")
