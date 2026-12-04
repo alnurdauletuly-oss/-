@@ -4,8 +4,7 @@
 | --- | --- | --- |
 | Дождь | [Rain_Loop.wav — Snoopy20111](https://freesound.org/people/Snoopy20111/sounds/399072/) | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | Релаксация | [Calming/Relaxing Ambience Music Loop — freelncr](https://freesound.org/people/freelncr/sounds/553417/) | CC0 1.0 |
-| Космос 1 | [Ambient Wave 14 (Stretched).wav — Erokia](https://freesound.org/people/Erokia/sounds/386468/) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| Космос 2 | [Outer Space.mp3 — wi-photos](https://freesound.org/people/wi-photos/sounds/521061/) | CC0 1.0 |
+| Интерстеллар | [Cornfield Chase — Ханс Циммер](https://www.youtube.com/watch?v=JuSsvM8B4Jc) | Встроенные плееры YouTube и Spotify, WaterTower Music |
 | Птицы | [Dawn Chorus in lockdown — Simon Spiers](https://freesound.org/people/Simon%20Spiers/sounds/516876/) | CC0 1.0 |
 | Волны | [Calm ocean waves — SamsterBirdies](https://freesound.org/people/SamsterBirdies/sounds/578524/) | CC0 1.0 |
 | Ветер | [Wind in the Trees — willstepp](https://freesound.org/people/willstepp/sounds/188288/) | CC0 1.0 |

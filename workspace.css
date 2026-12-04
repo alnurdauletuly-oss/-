@@ -773,8 +773,11 @@ main:has(.focus-panel) > header h1 { font-family: system-ui, sans-serif; font-we
 #ambience-play { min-height: 44px; margin-top: 10px; border-radius: 22px; }
 #ambience-status { color: #e0e9e8; font-size: .85rem; }
 #ambience-status:empty { display: none; }
+#ambience-video { width: min(100%, 640px); margin: 12px auto 0; }
+#ambience-video iframe { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; min-height: 200px; border: 0; border-radius: 10px; }
+#ambience-video .ambience-spotify { height: 152px; min-height: 152px; }
 .ambience-library {
-  display: grid; grid-template-columns: repeat(9,minmax(0,1fr)); gap: 8px; margin-top: 12px;
+  display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); gap: 8px; margin-top: 12px;
 }
 .ambience-choice {
   position: relative; isolation: isolate; overflow: hidden;
@@ -801,9 +804,10 @@ main:has(.focus-panel) > header h1 { font-family: system-ui, sans-serif; font-we
 }
 .ambience-tools a { text-decoration: underline; text-underline-offset: .18em; }
 .ambience-volume { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+#ambience-volume[hidden] { display: none; }
 #focus-volume { width: clamp(95px, 16vw, 150px); min-height: 40px; margin: 0; padding: 0; accent-color: var(--lime); }
 @media(max-width: 940px) {
-  .ambience-library { grid-template-columns: repeat(5,minmax(0,1fr)); }
+  .ambience-library { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
 @media(max-width: 700px) {
   .ambience-library { grid-template-columns: repeat(3,minmax(0,1fr)); }
