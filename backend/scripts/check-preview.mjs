@@ -117,8 +117,13 @@ try {
   await send('Page.navigate', {url:origin + '/moderators/'});
   await waitFor(() => evaluate("document.querySelector('.metric strong')?.textContent==='0'"), 'empty moderator dashboard');
   await send('Page.navigate', {url:origin + '/landing/?utm_source=tg'});
-  await waitFor(() => evaluate("!!document.querySelector('#root a.login')"), 'landing button');
-  await evaluate("document.querySelector('#root a.login').click()");
+  await waitFor(() => evaluate(`(() => {
+    const workspaceLink = Array.from(document.querySelectorAll('#root a[href]'))
+      .find(link => link.href === location.origin + '/#home');
+    if (!workspaceLink) return false;
+    workspaceLink.click();
+    return true;
+  })()`), 'same-origin workspace link on the landing page');
   await waitFor(() => evaluate("location.hash==='#home' && !!document.querySelector('[data-workspace-auth]')"), 'workspace login form');
 
   assert.equal((await browserPost('/api/auth/register', credentials)).status, 201);
