@@ -37,7 +37,7 @@ type analyticsBatch struct {
 	Events []analyticsEvent `json:"events"`
 }
 
-var analyticsID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+var clientUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 func newAnalyticsForwarder(rawURL string, local bool) (*analyticsForwarder, error) {
 	if rawURL == "" {
@@ -65,7 +65,7 @@ func newAnalyticsForwarder(rawURL string, local bool) (*analyticsForwarder, erro
 }
 
 func (event analyticsEvent) valid(now time.Time) bool {
-	if !analyticsID.MatchString(event.ID) || !analyticsID.MatchString(event.Visitor) || !analyticsID.MatchString(event.Visit) ||
+	if !clientUUID.MatchString(event.ID) || !clientUUID.MatchString(event.Visitor) || !clientUUID.MatchString(event.Visit) ||
 		!slices.Contains([]string{"phone", "tablet", "desktop"}, event.Device) ||
 		!slices.Contains([]string{"direct", "instagram", "telegram", "tiktok", "referral", "other"}, event.Source) ||
 		event.Occurred < now.Add(-24*time.Hour).UnixMilli() || event.Occurred > now.Add(10*time.Minute).UnixMilli() {
@@ -90,7 +90,7 @@ func (event analyticsEvent) valid(now time.Time) bool {
 		return event.Seconds >= 1 && event.Seconds <= 60 && event.Bridge == ""
 	}
 	if event.Kind == "launch" || event.Kind == "join" {
-		return event.Seconds == 0 && analyticsID.MatchString(event.Bridge)
+		return event.Seconds == 0 && clientUUID.MatchString(event.Bridge)
 	}
 	return event.Seconds == 0 && event.Bridge == ""
 }

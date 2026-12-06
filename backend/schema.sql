@@ -192,3 +192,17 @@ CREATE TABLE IF NOT EXISTS analytics_events (
 );
 
 CREATE INDEX IF NOT EXISTS analytics_events_occurred_idx ON analytics_events (occurred, id);
+
+CREATE TABLE IF NOT EXISTS support_reports (
+    id uuid PRIMARY KEY,
+    report_number bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+    kind text NOT NULL CHECK (kind IN ('bug','question','idea')),
+    section text NOT NULL DEFAULT '',
+    subject text NOT NULL CHECK (char_length(subject) BETWEEN 4 AND 100),
+    message text NOT NULL CHECK (char_length(message) BETWEEN 10 AND 2000),
+    reply_email text NOT NULL DEFAULT '',
+    status text NOT NULL DEFAULT 'new' CHECK (status IN ('new','work','closed')),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS support_reports_kind_idx ON support_reports (kind, report_number DESC);

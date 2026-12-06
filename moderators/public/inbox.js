@@ -13,12 +13,13 @@ async function call(path,options = {}) {
   return response.json();
 }
 
-export function supportInbox(view,{present,dialog,safe,notify,kind}) {
+export function supportInbox(view,{present,dialog,safe,notify,kind,fixedKind,title = 'Входящие из приложения'}) {
+  const types = fixedKind ? [[kind,kinds[kind]]] : Object.entries(kinds);
   view.innerHTML = `<section class="panel" aria-labelledby="inbox-title">
-    <div class="section-head"><h2 id="inbox-title">Входящие из приложения</h2><button type="button" data-inbox-refresh>Обновить</button></div>
+    <div class="section-head"><h2 id="inbox-title">${safe(title)}</h2><button type="button" data-inbox-refresh>Обновить</button></div>
     <div class="inline-filters">
-      <label>Тип обращения<select name="kind"><option value="">Все типы</option>
-        ${Object.entries(kinds).map(([key,label])=>`<option value="${key}" ${kind === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label>Тип обращения<select name="kind" ${fixedKind ? 'disabled' : ''}>${fixedKind ? '' : '<option value="">Все типы</option>'}
+        ${types.map(([key,label])=>`<option value="${key}" ${kind === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
       <label>Статус<select name="status"><option value="">Все статусы</option>
         ${Object.entries(statuses).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
     </div>

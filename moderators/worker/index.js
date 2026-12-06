@@ -4,9 +4,15 @@ function error(status) {
 }
 async function supportProxy(request,env,url) {
   if (!request.headers.get('oai-authenticated-user-id')) return error(401);
-  if (!env.SUPPORT_API_ORIGIN || !env.SUPPORT_ADMIN_TOKEN) return error(503);
-  const internal = new URL('/internal/reports',env.SUPPORT_API_ORIGIN);
-  const headers = {Authorization:'Bearer ' + env.SUPPORT_ADMIN_TOKEN};
+  const nativeOrigin = env.JOSPAT_SUPPORT_ORIGIN;
+  const base = nativeOrigin || env.SUPPORT_API_ORIGIN;
+  const token = nativeOrigin ? env.JOSPAT_MODERATOR_ANALYTICS_TOKEN : env.SUPPORT_ADMIN_TOKEN;
+  if (!base || !token) return error(503);
+  let internal;
+  try { internal = new URL(nativeOrigin ? '/api/support' : '/internal/reports',base); }
+  catch { return error(503); }
+  if (nativeOrigin && (internal.protocol !== 'https:' || internal.username || internal.password)) return error(503);
+  const headers = {Authorization:'Bearer ' + token};
   let body;
   if (url.pathname === '/api/support' && request.method === 'GET') {
     for (const key of ['kind','status','before']) {

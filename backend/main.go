@@ -115,7 +115,7 @@ func run() error {
 		if err != nil || !index.Mode().IsRegular() {
 			return errors.New("run from the backend directory next to the project's index.html")
 		}
-		handler = previewHandler(root, handler, analytics != nil || analyticsLocal, analyticsLocal && !secureCookies)
+		handler = previewHandler(root, handler, analytics != nil || analyticsLocal, !secureCookies)
 	}
 	go app.deliverAuthMail(ctx, sender)
 	go app.cleanupAuth(ctx)
@@ -204,6 +204,9 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("PUT /api/workspace", app.authenticated(app.putWorkspace))
 	mux.HandleFunc("GET /api/note-files/{id}", app.authenticated(app.getNoteFile))
 	mux.HandleFunc("PUT /api/note-files/{id}", app.authenticated(app.putNoteFile))
+	mux.HandleFunc("POST /api/support/reports", app.submitSupportReport)
+	mux.HandleFunc("GET /api/support", app.listSupportReports)
+	mux.HandleFunc("PATCH /api/support/{id}", app.updateSupportReport)
 	if app.analyticsLocal {
 		mux.HandleFunc("POST /api/analytics/events", app.storeAnalytics)
 		mux.HandleFunc("GET /api/moderator/analytics", app.getModeratorAnalytics)

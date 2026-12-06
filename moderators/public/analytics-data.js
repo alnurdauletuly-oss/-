@@ -13,8 +13,6 @@ export const issues = {
   runtime_error: {title:'Ошибка интерфейса', section:'Разные разделы', advice:'Проверь раздел и время в связанных сессиях.'},
   save_error: {title:'Ошибка сохранения', section:'Разные разделы', advice:'Сопоставь время ошибки с журналом Go-сервера.'}
 };
-export const statuses = {new:'Новый', work:'В работе', done:'Исправлено'};
-export const statusClass = {new:'new', work:'work', done:'ok'};
 
 export async function loadAnalytics() {
   const response = await fetch('/api/moderator/analytics', {cache:'no-store', signal:AbortSignal.timeout(10000)});
