@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_subject text;
+CREATE UNIQUE INDEX IF NOT EXISTS users_google_subject_idx ON users (google_subject);
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
     token_hash bytea PRIMARY KEY,
@@ -33,6 +35,16 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS google_auth_flows (
+    state_hash bytea PRIMARY KEY,
+    nonce text NOT NULL,
+    verifier text NOT NULL,
+    link_session bytea REFERENCES sessions(token_hash) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS google_auth_flows_expiry_idx ON google_auth_flows (expires_at);
 
 CREATE TABLE IF NOT EXISTS events (
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
