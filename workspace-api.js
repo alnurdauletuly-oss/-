@@ -26,6 +26,7 @@ const workspaceAPI = (() => {
   async function load(recover = false) {
     const response = await request('/workspace');
     const data = normalize(await response.json());
+    window.jospatAnalytics?.workspaceLoaded(data);
     tag = response.headers.get('ETag');
     state = data;
     queued = null;
@@ -198,10 +199,12 @@ const workspaceAPI = (() => {
           tag = response.headers.get('ETag');
           if (queued === draft) queued = null;
           remember();
+          window.jospatAnalytics?.workspaceSaved(draft);
         }
         return true;
       } catch (error) {
         problem = error;
+        window.jospatAnalytics?.saveError();
         remember();
         return false;
       } finally {
