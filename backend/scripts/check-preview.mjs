@@ -166,8 +166,33 @@ try {
   await waitFor(() => evaluate("!!document.querySelector('[data-session]')"), 'activated session');
   await evaluate("document.querySelector('[data-session]').click()");
   await waitFor(() => evaluate("document.querySelector('dialog[open]')?.textContent.includes('Создал задачу')"), 'task action in the session');
+
+  const reports = [
+    {kind:'bug', subject:'Local bug report', route:'#errors'},
+    {kind:'question', subject:'Local question report', route:'#support'},
+    {kind:'idea', subject:'Local proposal report', route:'#feedback'}
+  ];
+  await send('Page.navigate', {url:origin + '/#support'});
+  for (const report of reports) {
+    await waitFor(() => evaluate("!!document.getElementById('support-form')"), 'support form');
+    await submit('#support-form', {kind:report.kind, subject:report.subject, message:'A test message stored in temporary PostgreSQL.'});
+    await waitFor(() => evaluate("document.getElementById('support-status')?.textContent==='Обращение отправлено.'"), 'saved support report');
+  }
+  await send('Page.navigate', {url:origin + '/moderators/'});
+  for (const report of reports) {
+    await evaluate(`location.hash=${JSON.stringify(report.route)}; true`);
+    const subjects = await waitFor(() => evaluate(`(() => {
+      const entries = Array.from(document.querySelectorAll('[data-inbox-open]'), button => button.textContent);
+      return entries.includes(${JSON.stringify(report.subject)}) && entries;
+    })()`), 'filtered moderator inbox for ' + report.kind);
+    assert.deepEqual(subjects, [report.subject]);
+  }
+  await evaluate("document.querySelector('[data-inbox-open]').click()");
+  await submit('.inbox-form', {status:'closed'});
+  await waitFor(() => evaluate("!document.querySelector('dialog[open]') && document.querySelector('.inbox-list .tag')?.textContent==='Закрыто'"), 'updated moderation status');
   assert.deepEqual(browserErrors, []);
   console.log('PASS: registration and login, task after reload, idempotent import, and real moderator dashboard.');
+  console.log('PASS: support form, separate bug/question/proposal inboxes, and moderation status.');
 } finally {
   if (socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({id:++messageID,method:'Browser.close'}));

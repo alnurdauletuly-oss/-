@@ -89,14 +89,21 @@ func (app *application) storeAnalytics(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (app *application) getModeratorAnalytics(w http.ResponseWriter, r *http.Request) {
+func (app *application) authorizeModerator(w http.ResponseWriter, r *http.Request) bool {
 	if app.secureCookies && (app.moderatorToken == "" || subtle.ConstantTimeCompare(
 		[]byte(r.Header.Get("Authorization")), []byte("Bearer "+app.moderatorToken)) != 1) {
 		fail(w, http.StatusUnauthorized, "moderator_authentication_required")
-		return
+		return false
 	}
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 		fail(w, http.StatusForbidden, "cross_origin_request")
+		return false
+	}
+	return true
+}
+
+func (app *application) getModeratorAnalytics(w http.ResponseWriter, r *http.Request) {
+	if !app.authorizeModerator(w, r) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

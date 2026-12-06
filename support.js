@@ -1,4 +1,4 @@
-const supportEndpoint = 'https://jospat-support-api.workspace-958129.chatgpt.site/reports';
+const supportEndpoint = workspaceAPI.enabled ? '/api/support/reports' : 'https://jospat-support-api.workspace-958129.chatgpt.site/reports';
 const supportSections = {
   home:'Сегодня', tasks:'Задачи', calendar:'Календарь', habits:'Привычки', goals:'Цели',
   focus:'Фокус', notes:'Заметки', journal:'Дневник', mind:'Карта мыслей', analytics:'Аналитика'

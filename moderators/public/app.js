@@ -1,4 +1,4 @@
-import {loadAnalytics,epoch,dayMs,sources,devices,issues,statuses,statusClass} from './analytics-data.js';
+import {loadAnalytics,epoch,dayMs,sources,devices,issues} from './analytics-data.js';
 import {supportInbox} from './inbox.js?v=2';
 
 const $ = id => document.getElementById(id);
@@ -7,7 +7,6 @@ const view = $('view');
 const dialog = $('details');
 const report = await loadAnalytics().catch(() => null);
 const {earliestDay = 0, latestDay = 0, people = [], sessions = []} = report || {};
-const feedback = [];
 const defaults = {period:14, source:'all', device:'all'};
 const formats = {
   integer:new Intl.NumberFormat('ru-RU'),
@@ -30,7 +29,6 @@ const stages = [
 const outcomes = {ok:{title:'Полезное действие', style:'ok'}, error:{title:'Ошибка', style:'alert'}, idle:{title:'Без результата',style:''}};
 const sessionIndex = new Map(sessions.map(session => [session.id,session]));
 const peopleIndex = new Map(people.map(person => [person.id,person]));
-const feedbackIndex = new Map(feedback.map(item => [item.id,item]));
 const firstVisits = new Map();
 const firstActions = new Map();
 for (const session of sessions) {
@@ -41,10 +39,10 @@ for (const session of sessions) {
 sessions.sort((a,b) => b.day - a.day || b.start - a.start);
 
 const stateKey = 'jospat.moderators.live.v1';
-let local = {notes:{},status:{}};
+let local = {notes:{}};
 try {
   const saved = JSON.parse(localStorage.getItem(stateKey));
-  if (saved && saved.notes && saved.status) local = saved;
+  if (saved?.notes) local.notes = saved.notes;
 } catch { /* Notes remain available for this page. */ }
 
 let route = '';
@@ -59,7 +57,6 @@ const activityPeriods = {
 };
 const participantFilter = {query:'',page:1};
 const activityFilter = {query:'',page:1,period:'all'};
-let feedbackFilter = 'all';
 let chartObserver;
 let noticeTimer;
 const pageSize = 12;
@@ -83,10 +80,6 @@ function activeTime(total) {
 function percent(part,total) { return total ? Math.round(part / total * 100) : null; }
 function rateText(part,total) { return total ? percent(part,total) + '%' : '—'; }
 function tag(label,style = '') { return `<span class="tag ${style}">${safe(label)}</span>`; }
-function getStatus(item) {
-  const stored = local.status[item.id];
-  return Object.hasOwn(statuses,stored) ? stored : item.status;
-}
 function notify(message) {
   clearTimeout(noticeTimer);
   $('announcement').textContent = message;
@@ -147,14 +140,8 @@ function groupErrors(records) {
     return {code,issue,related,count,unique:new Set(related.map(session => session.person.id)).size};
   }).filter(group => group.count).sort((a,b) => b.count - a.count);
 }
-function matchingFeedback(data) {
-  const records = new Set(data.records.map(session => session.id));
-  const active = selection();
-  const all = active.source === 'all' && active.device === 'all';
-  return feedback.filter(item => item.day >= data.from && (all || records.has(item.session)));
-}
 function refreshBadges(data = dataset()) {
-  const badges = {'error-count':groupErrors(data.records).length, 'feedback-count':matchingFeedback(data).filter(item => getStatus(item) === 'new').length};
+  const badges = {'error-count':groupErrors(data.records).length};
   for (const [id,count] of Object.entries(badges)) {
     $(id).textContent = count;
     $(id).hidden = !count;
@@ -402,28 +389,6 @@ function errorsPage(data) {
   </section>`;
 }
 
-function feedbackPage(data) {
-  view.innerHTML = `<section class="panel" aria-labelledby="feedback-title">
-    <div class="section-head"><h2 id="feedback-title">Отзывы участников</h2><a class="text-link" href="#support">Обращения из приложения</a></div>
-    <div class="inline-filters"><label>Статус<select id="review-filter"><option value="all">Все статусы</option>
-      ${Object.entries(statuses).map(([id,label]) => `<option value="${id}" ${id === feedbackFilter ? 'selected' : ''}>${label}</option>`).join('')}
-    </select></label><span id="feedback-total" class="hint"></span></div>
-    <div id="feedback-list"></div>
-  </section>`;
-  feedbackRows(data);
-}
-function feedbackRows(data = dataset()) {
-  const items = matchingFeedback(data).filter(item => feedbackFilter === 'all' || getStatus(item) === feedbackFilter);
-  $('feedback-total').textContent = 'Найдено ' + number(items.length);
-  $('feedback-list').innerHTML = items.length ? `<div class="table-wrap" tabindex="0" role="region" aria-label="Таблица отзывов"><table><thead>
-    <tr><th>Отзыв</th><th>Раздел</th><th>Дата</th><th>Статус</th></tr></thead><tbody>
-    ${items.map(item => {
-      const status = getStatus(item);
-      return `<tr><td><button class="table-link" data-review="${item.id}">${item.title}</button><small class="subline">${item.id}${item.session ? ' · сессия приложена' : ''}</small></td>
-        <td data-label="Раздел">${item.section}</td><td data-label="Дата">${dayText(item.day)}</td><td data-label="Статус">${tag(statuses[status],statusClass[status])}</td></tr>`;
-    }).join('')}</tbody></table></div>` : '<p class="empty">Отзывов по этим условиям нет.</p>';
-}
-
 function present(title,body) {
   dialog.innerHTML = `<header class="dialog-head"><h2 id="detail-title">${safe(title)}</h2><button type="button" class="close" data-close aria-label="Закрыть">×</button></header><div class="dialog-content">${body}</div>`;
   if (!dialog.open) dialog.showModal();
@@ -505,38 +470,37 @@ function showIssue(code) {
   present(group.issue.title,`<p class="detail-meta"><span>${group.issue.section}</span><span>${number(group.count)} случаев</span><span>${number(group.unique)} пользователей</span></p>
     <p>${group.issue.advice}</p><button type="button" data-issue-sessions="${code}">Показать связанные сессии</button>`);
 }
-function showFeedback(id) {
-  const item = feedbackIndex.get(id);
-  if (!item) return;
-  const statusOptions = Object.entries(statuses).map(([status,label]) => `<option value="${status}" ${status === getStatus(item) ? 'selected' : ''}>${label}</option>`).join('');
-  present(item.title,`<p class="detail-meta"><span>${item.id}</span><span>${item.section}</span><span>${dayText(item.day)}</span></p>
-    <p>${safe(item.body)}</p>
-    ${item.session ? `<button type="button" data-session="${item.session}">Открыть приложенную сессию</button>` : ''}
-    <form class="dialog-form" data-status="${id}"><label>Статус<select name="status">${statusOptions}</select></label>
-      <button class="primary" type="submit">Сохранить статус</button></form>`);
-}
-
 function render() {
   chartObserver?.disconnect();
   if (route === 'support') {
     $('period-summary').textContent = 'Поддержка JOSPAT';
-    const kind = new URLSearchParams(location.hash.split('?')[1]).get('kind');
+    const kind = new URLSearchParams(location.hash.split('?')[1]).get('kind') || 'question';
     supportInbox(view,{present,dialog,safe,notify,kind});
+    return;
+  }
+  if (route === 'feedback') {
+    $('period-summary').textContent = 'Поддержка JOSPAT';
+    supportInbox(view,{present,dialog,safe,notify,kind:'idea',fixedKind:true,title:'Предложения участников'});
     return;
   }
   if (!report) {
     $('period-summary').textContent = 'Данные недоступны';
     view.innerHTML = '<section class="panel"><p class="empty" role="alert">Не удалось загрузить аналитику. Обнови страницу, чтобы повторить.</p></section>';
-    return;
+  } else {
+    const active = selection();
+    const days = route === 'sessions' ? {participants:allDays,sessions:activityDays(),visits:sessionFilter.days}[sessionView] : 0;
+    $('period-control').hidden = Boolean(days);
+    const data = dataset(days);
+    $('period-summary').textContent = dateRange(data.from,latestDay);
+    $('reset-filters').hidden = Object.keys(defaults).every(key => (key === 'period' && days) || active[key] === defaults[key]);
+    refreshBadges(days ? dataset() : data);
+    ({overview,sessions:sessionsPage,errors:errorsPage})[route](data);
   }
-  const active = selection();
-  const days = route === 'sessions' ? {participants:allDays,sessions:activityDays(),visits:sessionFilter.days}[sessionView] : 0;
-  $('period-control').hidden = Boolean(days);
-  const data = dataset(days);
-  $('period-summary').textContent = dateRange(data.from,latestDay);
-  $('reset-filters').hidden = Object.keys(defaults).every(key => (key === 'period' && days) || active[key] === defaults[key]);
-  refreshBadges(days ? dataset() : data);
-  ({overview,sessions:sessionsPage,errors:errorsPage,feedback:feedbackPage})[route](data);
+  if (route === 'errors') {
+    const reports = document.createElement('div');
+    view.append(reports);
+    supportInbox(reports,{present,dialog,safe,notify,kind:'bug',fixedKind:true,title:'Обращения об ошибках'});
+  }
 }
 function navigate() {
   if (location.hash === '#main') return;
@@ -547,8 +511,9 @@ function navigate() {
   const {title,intro} = routes[route];
   $('view-title').textContent = title;
   $('view-intro').textContent = intro;
-  filters.hidden = route === 'support' || !report;
-  $('environment-label').textContent = route === 'support' ? 'Входящие из приложения' : report ? 'Реальные данные' : 'Данные недоступны';
+  const inbox = route === 'support' || route === 'feedback';
+  filters.hidden = inbox || !report;
+  $('environment-label').textContent = inbox ? 'Входящие из приложения' : report ? 'Реальные данные' : 'Данные недоступны';
   document.title = title + ' · Модерация JOSPAT';
   for (const link of document.querySelectorAll('.sidebar nav a')) {
     if (link.hash === '#' + route) link.setAttribute('aria-current','page');
@@ -606,10 +571,6 @@ view.addEventListener('change',event => {
     sessionFilter.page = 1;
     sessionRows();
   }
-  if (event.target.id === 'review-filter') {
-    feedbackFilter = event.target.value;
-    feedbackRows();
-  }
 });
 function onClick(event) {
   const button = event.target.closest('button');
@@ -623,7 +584,6 @@ function onClick(event) {
   if (action.participantVisits) openSegment({person:action.participantVisits,days:activityDays()});
   if (button.hasAttribute('data-visit-feed')) openSegment({days:activityDays()});
   if (action.issue) showIssue(action.issue);
-  if (action.review) showFeedback(action.review);
   if (action.stage) openSegment({stage:action.stage});
   if (action.issueSessions) openSegment({issue:action.issueSessions});
   if (button.id === 'clear-session-segment') openSegment({});
@@ -649,14 +609,6 @@ dialog.addEventListener('submit',event => {
     local.notes[form.dataset.note] = form.elements.note.value.trim();
     form.querySelector('[data-saved]').textContent = persist() ? 'Заметка сохранена в этом браузере.' : 'Заметка доступна до закрытия страницы.';
     if ($('session-list')) sessionRows();
-  }
-  if (form.dataset.status) {
-    local.status[form.dataset.status] = form.elements.status.value;
-    const saved = persist();
-    dialog.close();
-    if (route === 'feedback') feedbackRows();
-    refreshBadges();
-    notify(saved ? 'Статус сохранён в этом браузере.' : 'Статус изменён до закрытия страницы.');
   }
 });
 window.addEventListener('hashchange',() => {
