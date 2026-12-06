@@ -32,6 +32,7 @@ type application struct {
 	analytics       *analyticsForwarder
 	analyticsLocal  bool
 	moderatorToken  string
+	google          *googleLogin
 }
 
 func main() {
@@ -89,6 +90,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	google, err := loadGoogleLogin(!secureCookies)
+	if err != nil {
+		return err
+	}
 	analytics, err := newAnalyticsForwarder(os.Getenv("JOSPAT_ANALYTICS_URL"), !secureCookies)
 	if err != nil {
 		return err
@@ -103,7 +108,7 @@ func run() error {
 	}
 	app := &application{db: db, secureCookies: secureCookies, passwordSlots: make(chan struct{}, 4),
 		trustedProxies: proxies, authMailJobs: make(chan authMailJob, 64), noteUploadSlots: make(chan struct{}, 2),
-		analytics: analytics, analyticsLocal: analyticsLocal, moderatorToken: moderatorToken}
+		analytics: analytics, analyticsLocal: analyticsLocal, moderatorToken: moderatorToken, google: google}
 	handler := app.routes()
 	if command == "preview" || command == "serve" {
 		root, err := os.OpenRoot("..")
@@ -166,6 +171,22 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/reset-password", app.resetPassword)
 	mux.HandleFunc("POST /api/auth/logout", app.logout)
 	mux.HandleFunc("GET /api/auth/me", app.authenticated(app.me))
+	mux.HandleFunc("GET /api/auth/providers", func(w http.ResponseWriter, _ *http.Request) {
+		respond(w, http.StatusOK, map[string]bool{"google": app.google != nil})
+	})
+	if app.google != nil {
+		mux.HandleFunc("GET /api/auth/google/start", func(w http.ResponseWriter, r *http.Request) {
+			app.startGoogle(w, r, nil)
+		})
+		mux.HandleFunc("GET /api/auth/google/link", app.authenticated(func(w http.ResponseWriter, r *http.Request, _ user) {
+			if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				fail(w, http.StatusForbidden, "cross_origin_request")
+				return
+			}
+			app.startGoogle(w, r, app.sessionDigest(r))
+		}))
+		mux.HandleFunc("GET "+googleCallbackPath, app.finishGoogle)
+	}
 	mux.HandleFunc("GET /api/events", app.authenticated(app.listEvents))
 	mux.HandleFunc("POST /api/events", app.authenticated(app.createEvent))
 	mux.HandleFunc("PUT /api/events/{id}", app.authenticated(app.updateEvent))

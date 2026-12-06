@@ -40,6 +40,7 @@ let socket;
 let messageID = 0;
 const replies = new Map();
 const browserErrors = [];
+let emulateGoogle = false;
 
 function send(method, params = {}) {
   return new Promise((resolve, reject) => {
@@ -98,7 +99,19 @@ try {
     }
     if (message.method === 'Fetch.requestPaused') {
       const {requestId, request} = message.params;
-      const local = new URL(request.url).origin === origin;
+      const url = new URL(request.url);
+      const local = url.origin === origin;
+      if (local && emulateGoogle && url.pathname === '/api/auth/providers') {
+        void send('Fetch.fulfillRequest', {requestId, responseCode:200,
+          responseHeaders:[{name:'Content-Type', value:'application/json'}],
+          body:Buffer.from('{"google":true}').toString('base64')}).catch(error => browserErrors.push(error.message));
+        return;
+      }
+      if (local && emulateGoogle && url.pathname === '/api/auth/google/start') {
+        void send('Fetch.fulfillRequest', {requestId, responseCode:303,
+          responseHeaders:[{name:'Location', value:'/?google=cancelled#home'}]}).catch(error => browserErrors.push(error.message));
+        return;
+      }
       const method = local ? 'Fetch.continueRequest' : 'Fetch.failRequest';
       const params = local ? {requestId} : {requestId,errorReason:'BlockedByClient'};
       void send(method,params).catch(error => browserErrors.push(error.message));
@@ -116,6 +129,8 @@ try {
 
   await send('Page.navigate', {url:origin + '/moderators/'});
   await waitFor(() => evaluate("document.querySelector('.metric strong')?.textContent==='0'"), 'empty moderator dashboard');
+  assert.deepEqual(await (await fetch(origin + '/api/auth/providers')).json(), {google:false});
+  emulateGoogle = true;
   await send('Page.navigate', {url:origin + '/landing/?utm_source=tg'});
   await waitFor(() => evaluate(`(() => {
     const workspaceLink = Array.from(document.querySelectorAll('#root a[href]'))
@@ -124,7 +139,12 @@ try {
     workspaceLink.click();
     return true;
   })()`), 'same-origin workspace link on the landing page');
-  await waitFor(() => evaluate("location.hash==='#home' && !!document.querySelector('[data-workspace-auth]')"), 'workspace login form');
+  await waitFor(() => evaluate("location.hash==='#home' && !!document.querySelector('[data-workspace-google]')"), 'Google button in the workspace login form');
+  await evaluate("document.querySelector('[data-workspace-auth-mode=register]').click()");
+  assert.equal(await evaluate("!!document.querySelector('[data-workspace-google]')"), true);
+  await evaluate("document.querySelector('[data-workspace-google]').click()");
+  await waitFor(() => evaluate("location.search==='' && document.querySelector('[data-workspace-auth] [role=status]')?.textContent==='Вход через Google отменён.'"), 'return to workspace after cancelling Google login');
+  emulateGoogle = false;
 
   assert.equal((await browserPost('/api/auth/register', credentials)).status, 201);
   const token = await waitFor(async () => {

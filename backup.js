@@ -89,6 +89,7 @@ function startBackup() {
 
   $('open-backup').addEventListener('click', () => {
     $('workspace-logout').hidden = !workspaceAPI.enabled;
+    $('workspace-google-link').hidden = !workspaceAPI.google();
     importBrowser.hidden = !workspaceAPI.enabled || !readBrowserCopy();
     restore.textContent = workspaceAPI.enabled ? 'Импортировать копию' : 'Заменить данные этой копией';
     dialog.showModal();

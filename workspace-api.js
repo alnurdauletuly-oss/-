@@ -5,6 +5,16 @@ const workspaceAPI = (() => {
   let phase = 'loading';
   let authMode = 'login';
   let suggestedEmail = '';
+  let googleAvailable = false;
+  let googleMessage = '';
+  const googleMessages = {
+    linked:'Google подключён. Теперь можно входить этим способом.',
+    link_required:'Аккаунт с этой почтой уже есть. Войди по паролю и выбери «Привязать Google» в меню «Копия».',
+    link_conflict:'Используй подтверждённый Google-аккаунт с той же почтой. Он должен быть свободен от другой привязки.',
+    verify_email:'Сначала создай и подтверди аккаунт JOSPAT по email. Затем войди по паролю и привяжи Google.',
+    cancelled:'Вход через Google отменён.',
+    failed:'Не удалось войти через Google. Попробуй ещё раз.'
+  };
 
   function normalize(data) {
     return {notes:[], maps:[], habits:[], tasks:[], events:[], goals:[], journal:{}, ...data};
@@ -54,18 +64,25 @@ const workspaceAPI = (() => {
     syncFocusAmbienceSettings();
     render();
     paintStatus();
+    if (googleMessage) {
+      $('status').textContent = googleMessage;
+      googleMessage = '';
+    }
     if (queued && !problem) schedule();
   }
 
   async function connect() {
     phase = 'loading';
     render();
+    const providers = request('/auth/providers').then(response => response.json()).catch(() => ({}));
     try {
       account = await (await request('/auth/me')).json();
+      googleAvailable = (await providers).google === true;
       draftKey = 'jospat.workspace.draft.' + account.id;
       await load(true);
     } catch (error) {
       account = null;
+      googleAvailable = (await providers).google === true;
       phase = error.status === 401 ? 'auth' : 'error';
       render();
     }
@@ -100,8 +117,9 @@ const workspaceAPI = (() => {
           `<label>Электронная почта<input name="email" type="email" autocomplete="username" value="${safe(suggestedEmail)}" required></label>`}
           ${password ? `<label>${code ? 'Новый пароль' : 'Пароль'}<input name="password" type="password" autocomplete="${authMode === 'login' ? 'current-password' : 'new-password'}" ${authMode === 'login' ? '' : 'minlength="12"'} required></label>` : ''}
           <button class="primary" type="submit">${label}</button>
-          <p role="status"></p>
+          <p role="status">${safe(googleMessage)}</p>
         </form>
+        ${googleAvailable && (authMode === 'login' || authMode === 'register') ? '<button type="button" data-workspace-google>Войти через Google</button>' : ''}
         <div>${links.filter(([mode]) => mode !== authMode).map(([mode,text]) =>
           `<button type="button" data-workspace-auth-mode="${mode}">${text}</button>`).join(' ')}</div>
       </section>`;
@@ -109,6 +127,7 @@ const workspaceAPI = (() => {
 
   function changeMode(mode, message = '') {
     authMode = mode;
+    googleMessage = '';
     render();
     const status = $('view').querySelector('[data-workspace-auth] [role="status"]');
     if (status) status.textContent = message;
@@ -231,6 +250,13 @@ const workspaceAPI = (() => {
 
   function start() {
     if (!enabled) return;
+    const url = new URL(location.href);
+    const result = url.searchParams.get('google');
+    if (result !== null) {
+      if (Object.hasOwn(googleMessages,result)) googleMessage = googleMessages[result];
+      url.searchParams.delete('google');
+      history.replaceState(history.state,'',url);
+    }
     document.addEventListener('submit', event => {
       if (!event.target.matches('[data-workspace-auth]')) return;
       event.preventDefault();
@@ -239,7 +265,12 @@ const workspaceAPI = (() => {
     document.addEventListener('click', async event => {
       const button = event.target.closest('button');
       if (!button) return;
-      if (button.dataset.workspaceAuthMode) {
+      if (button.hasAttribute('data-workspace-google')) {
+        location.assign('/api/auth/google/start');
+      } else if (button.id === 'workspace-google-link') {
+        if (await flush()) location.assign('/api/auth/google/link');
+        else $('backup-status').textContent = 'Сначала сохрани изменения или скачай копию.';
+      } else if (button.dataset.workspaceAuthMode) {
         const email = $('view').querySelector('[name="email"]');
         if (email?.value) suggestedEmail = email.value.trim();
         changeMode(button.dataset.workspaceAuthMode);
@@ -291,5 +322,5 @@ const workspaceAPI = (() => {
     void connect();
   }
 
-  return {enabled, ready:() => phase === 'ready', email:() => account?.email, start, panel, save, flush, importCopy, request};
+  return {enabled, ready:() => phase === 'ready', email:() => account?.email, google:() => googleAvailable, start, panel, save, flush, importCopy, request};
 })();

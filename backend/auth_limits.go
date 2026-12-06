@@ -98,6 +98,7 @@ func (app *application) cleanupAuth(ctx context.Context) {
 		cleanup, cancel := context.WithTimeout(ctx, 10*time.Second)
 		_, err := app.db.Exec(cleanup, `DELETE FROM auth_tokens WHERE expires_at<=now();
 			DELETE FROM sessions WHERE expires_at<=now();
+			DELETE FROM google_auth_flows WHERE expires_at<=now();
 			DELETE FROM auth_rate_limits WHERE expires_at<=now()`)
 		cancel()
 		if err != nil && ctx.Err() == nil {
