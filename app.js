@@ -426,7 +426,7 @@ $('view').onchange=e=>{
     if (task.done && screen === 'tasks') feedback('Задача выполнена');
   }else return;
   const goal = box.closest('[data-goal-habits]')?.dataset.goalHabits;
-  const scope = goal ? `[data-goal-habits="${CSS.escape(goal)}"] ` : '';
+  const scope = goal ? `[data-goal-habits="${CSS.escape(goal)}"] ` : box.closest('.mobile-habits') ? '.mobile-habits ' : '';
   const selector = box.dataset.habit ? `${scope}[data-habit="${CSS.escape(box.dataset.habit)}"][data-date="${box.dataset.date}"]`
     : `[data-task="${CSS.escape(box.dataset.task)}"]`;
   if (box.dataset.task) save();

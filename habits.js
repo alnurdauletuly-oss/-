@@ -118,7 +118,6 @@ function mobileHabits(dates, rows) {
   const selected = key(focusDate);
   const current = key(today);
   const {done, planned} = dailyProductivity(focusDate);
-  const selectedWeek = week(focusDate);
   const days = dates.map(date => {
     const day = key(date);
     const progress = dailyProductivity(date);
@@ -133,15 +132,7 @@ function mobileHabits(dates, rows) {
     const checked = habit.done.includes(selected);
     const name = safe(habit.name);
     const id = safe(habit.id);
-    const marks = selectedWeek.map(date => habitScheduled(habit, date) &&
-      !habitPaused(habit, key(date)) && habit.done.includes(key(date)));
-    const chain = marks.some(Boolean) ? `<span class="mobile-habit-chain" aria-hidden="true">${marks.map((marked, index) => {
-      const date = key(selectedWeek[index]);
-      const classes = [marked && 'is-marked', marked && marks[index - 1] && 'join-left',
-        marked && marks[index + 1] && 'join-right', marked && lastHabitMark?.id === habit.id && lastHabitMark.date === date && 'just-marked'];
-      return `<i class="${classes.filter(Boolean).join(' ')}"><span></span></i>`;
-    }).join('')}</span>` : '';
-    const title = `<span class="mobile-habit-title"><strong>${name}</strong>${habit.description ? `<small>${safe(habit.description)}</small>` : ''}${paused ? '<small class="habit-paused">На паузе</small>' : ''}${chain}</span>`;
+    const title = `<span class="mobile-habit-title"><strong>${name}</strong>${habit.description ? `<small>${safe(habit.description)}</small>` : ''}${paused ? '<small class="habit-paused">На паузе</small>' : ''}</span>`;
     return `<li class="mobile-habit" data-habit-row="${id}" style="--habit-color:${color}">
       ${paused ? `<div class="mobile-habit-mark"><span aria-hidden="true" class="habit-paused">Ⅱ</span>${title}</div>` :
         `<label class="mobile-habit-mark"><input class="check" type="checkbox" data-habit="${id}" data-date="${selected}" ${checked ? 'checked' : ''}>${title}</label>`}
@@ -152,11 +143,13 @@ function mobileHabits(dates, rows) {
       </div>
     </li>`;
   }).join('');
-  return `<section class="mobile-habits" aria-label="Привычки по дням">
+  const open = $('view').querySelector('.mobile-habits')?.open;
+  return `<details class="mobile-habits" ${open ? 'open' : ''}>
+    <summary>Список на день</summary>
     <div class="mobile-habit-days ${dates.length > 7 ? 'is-month' : ''}" style="--month-start:${weekday(dates[0]) + 1}" aria-label="Дни периода">${days}</div>
     <div class="mobile-habit-summary"><h2>${selected === current ? 'Сегодня' : short(focusDate)}</h2><span>${done} из ${planned}</span></div>
     ${list ? `<ul class="mobile-habit-list">${list}</ul>` : '<p class="orbit-empty">На этот день нет привычек.</p>'}
-  </section>`;
+  </details>`;
 }
 
 function habitsScreen(avoidance) {
@@ -175,12 +168,13 @@ function habitsScreen(avoidance) {
   return tabs + `<section class="panel orbit-panel">
     <div class="orbit-tools"><div class="orbit-range" aria-label="Период">${[['week','Неделя'],['month','Месяц']].map(([range,label]) => `<button type="button" data-habit-range="${range}" aria-pressed="${habitRange === range}">${label}</button>`).join('')}</div>
     </div>
-    ${rows.length ? mobileHabits(dates, rows) : ''}
-    ${rows.length ? `<div class="orbit-scroll" id="orbit-scroll"><table class="orbit-table" aria-label="Отметки привычек по дням">
+    ${rows.length ? `<p class="orbit-mobile-hint">Листай таблицу вбок, чтобы увидеть все дни.</p>
+    <div class="orbit-scroll" id="orbit-scroll" role="region" aria-label="Таблица привычек" tabindex="0"><table class="orbit-table" aria-label="Отметки привычек по дням">
       <thead><tr><th scope="col" class="habit-name">Привычка</th>${dates.map(date => `<th scope="col" class="habit-day ${key(date)===key(today) ? 'is-today' : ''}">${date.getDate()}<small>${weekdays[weekday(date)]}</small></th>`).join('')}<th scope="col" class="habit-score">Серия и итог</th></tr></thead>
       <tbody>${rows.map(row => habitRow(row,dates)).join('')}</tbody>
       <tfoot><tr><th scope="row" class="habit-name">Выполнено</th>${dates.map(date => `<td class="habit-day">${dailyProductivity(date).done || '·'}</td>`).join('')}<td class="habit-score">${rows.reduce((sum,row) => sum + row.done,0)} отметок</td></tr></tfoot>
     </table></div>` : '<p class="orbit-empty">Добавь первую привычку, чтобы начать.</p>'}
+    ${rows.length ? mobileHabits(dates, rows) : ''}
     <button type="button" class="orbit-add" data-advanced-habit>＋ Добавить привычку</button>
   </section>
   <div class="orbit-stats" aria-label="Статистика за выбранный период">

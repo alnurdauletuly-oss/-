@@ -254,7 +254,7 @@
   .identity > span { display: none; }
 }
 
-.mobile-nav, .mobile-habits { display: none; }
+.mobile-nav, .mobile-habits, .orbit-mobile-hint { display: none; }
 
 @media (max-width: 700px) {
   :root { --mobile-nav-height: 60px; }
@@ -318,8 +318,16 @@
   .home-page .card-copy h3 { font-size: 1rem; }
   .home-page .module-card .card-copy p { font-size: .8125rem; }
 
-  .orbit-scroll { display: none; }
   .mobile-habits { display: block; padding: 12px; }
+  .mobile-habits summary { min-height: 34px; padding-block: 6px; cursor: pointer; }
+  .mobile-habits[open] summary { margin-bottom: 8px; }
+  .orbit-mobile-hint { display: block; padding: 0 12px 8px; color: var(--muted); font-size: .8125rem; }
+  .orbit-panel .orbit-table .habit-name { width: 112px; min-width: 112px; }
+  .orbit-panel .orbit-table thead th { height: 44px; }
+  .orbit-panel .orbit-table .habit-day { min-width: 44px; }
+  .orbit-panel .habit-orbit { min-height: 44px; }
+  .orbit-panel .habit-orbit span { display: grid; place-items: center; }
+  .orbit-panel .habit-orbit input:checked + span::after { content: '✓'; color: #121b10; font-size: 14px; font-weight: 750; }
   .orbit-panel .orbit-tools { padding-block: 8px; }
   .orbit-range button { min-height: 44px; padding: 4px 10px; font-size: .8125rem; font-weight: 550; }
   .orbit-tools select { max-width: 100%; }
@@ -354,19 +362,6 @@
   .mobile-habit-title { overflow-wrap: anywhere; }
   .mobile-habit-title small { display: block; color: var(--muted); font-size: .75rem; }
   .mobile-habit-title .habit-paused { color: #ffd087; }
-  .mobile-habit-chain { display: flex; width: max-content; margin-top: 4px; }
-  .mobile-habit-chain i { position: relative; display: grid; place-items: center; width: 11px; height: 9px; }
-  .mobile-habit-chain i span { position: relative; width: 7px; height: 7px; border: 1px solid var(--line); border-radius: 50%; }
-  .mobile-habit-chain .is-marked span { border-color: var(--habit-color); background: var(--habit-color); }
-  .mobile-habit-chain .join-left::before, .mobile-habit-chain .join-right::after {
-    content: ''; position: absolute; top: 3px; width: 50%; height: 3px; background: var(--habit-color);
-  }
-  .mobile-habit-chain .join-left::before { left: 0; }
-  .mobile-habit-chain .join-right::after { right: 0; }
-  @media (prefers-reduced-motion: no-preference) {
-    .mobile-habit-chain .just-marked span { animation: orbit-pop .32s ease-out; }
-    .mobile-habit-chain .just-marked::before, .mobile-habit-chain .just-marked::after { animation: orbit-join .3s ease-out; }
-  }
   .mobile-habit-actions { display: flex; align-items: center; gap: 2px; }
   .mobile-habit-actions button { min-height: 44px; min-width: 44px; padding: 4px; border: 0; font-size: .8125rem; }
   .mobile-habit-actions .habit-streak { font-size: .75rem; white-space: nowrap; }
