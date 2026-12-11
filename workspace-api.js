@@ -3,7 +3,8 @@ const workspaceAPI = (() => {
   let account, tag, queued, saving, timer, problem, draftKey;
   let importing = false;
   let phase = 'loading';
-  let authMode = 'login';
+  const fromLanding = new URLSearchParams(location.search).get('entry') === 'landing';
+  let authMode = fromLanding ? 'register' : 'login';
   let suggestedEmail = '';
   let googleAvailable = false;
   let googleMessage = '';
@@ -106,12 +107,16 @@ const workspaceAPI = (() => {
     const [label] = optionsForAuth();
     const code = authMode === 'verify' || authMode === 'reset';
     const password = code || authMode === 'login' || authMode === 'register';
+    const showGoogle = googleAvailable && (authMode === 'login' || authMode === 'register');
+    const googleFirst = fromLanding && authMode === 'register';
+    const googleButton = showGoogle ? `<button type="button" ${googleFirst ? 'class="primary" ' : ''}data-workspace-google>${googleFirst ? 'Зарегистрироваться через Google' : 'Войти через Google'}</button>` : '';
     const links = [
       ['login','Войти'], ['register','Создать аккаунт'], ['verify','Ввести код подтверждения'],
       ['resend','Запросить код подтверждения'], ['forgot','Забыли пароль?'], ['reset','Ввести код восстановления']
     ];
     return `<section class="panel calendar-api-panel" aria-labelledby="workspace-auth-title">
         <h2 id="workspace-auth-title">${label}</h2>
+        ${googleFirst ? googleButton : ''}
         <form data-workspace-auth>
           ${code ? '<label>Код из письма<input name="token" autocomplete="one-time-code" required></label>' :
           `<label>Электронная почта<input name="email" type="email" autocomplete="username" value="${safe(suggestedEmail)}" required></label>`}
@@ -119,7 +124,7 @@ const workspaceAPI = (() => {
           <button class="primary" type="submit">${label}</button>
           <p role="status">${safe(googleMessage)}</p>
         </form>
-        ${googleAvailable && (authMode === 'login' || authMode === 'register') ? '<button type="button" data-workspace-google>Войти через Google</button>' : ''}
+        ${googleFirst ? '' : googleButton}
         <div>${links.filter(([mode]) => mode !== authMode).map(([mode,text]) =>
           `<button type="button" data-workspace-auth-mode="${mode}">${text}</button>`).join(' ')}</div>
       </section>`;
