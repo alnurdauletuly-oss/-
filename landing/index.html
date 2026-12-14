@@ -82,177 +82,163 @@ function fiberCurve(points, index, xAt) {
 function mountMobileSilk(layer) {
   const root = layer.parentElement;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const tau = 2 * Math.PI;
-  const width = 374;
+  // Each texture contains only the light field. Its endpoints are registered to
+  // the section boundaries in the original 374 × 9185 design, including the
+  // expandable scroll track. The DOM stays live and can reflow independently.
+  const sections = [
+    ['#top', 0], ['#how', 928], ['.focus-story-track', 1254],
+    ['#features', 1673], ['#goals', 2524], ['#calendar', 3341],
+    ['.banner-section', 4107], ['#details', 4327], ['#interactive-demo', 5419],
+    ['#cases', 6262], ['#pricing', 7580], ['.final-section', 8694],
+  ];
+  // A partial render must never prevent the rest of the landing from mounting.
+  if (sections.some(([selector]) => !root.querySelector(selector))) return () => {};
+  const end = 9185;
+  const base = location.pathname.endsWith('/landing') ? './landing/' : './';
+  const texture = i => base + 'silk-31/silk-' + i + '.webp';
+  const bands = sections.map(([selector, start], i) => {
+    const node = root.querySelector(selector);
+    const image = new Image();
+    image.className = i ? 'silk-band' : 'silk-band silk-hero';
+    image.alt = '';
+    image.decoding = 'async';
+    image.loading = i < 2 ? 'eager' : 'lazy';
+    if (!i) image.fetchPriority = 'high';
+    image.onerror = () => { image.hidden = true; };
+    image.src = texture(i);
+    layer.append(image);
+    return { node, image, start, finish: sections[i + 1]?.[1] ?? end };
+  });
 
-  // Coordinates of the fold in the 374px mobile design. Both the static
-  // threads and the glints use the same curves, without measuring SVG paths.
+  // Follow the very same filaments used to draw the still background.
   function hero(u, t) {
+    const a = t * Math.PI * 2;
     return [
-      388 - 265 * t + 45 * Math.sin(t * tau - .56) + u * (43 + 47 * Math.cos(t * tau + .85)),
+      388 - 265 * t + 45 * Math.sin(a - .56) + u * (43 + 47 * Math.cos(a + .85)),
       28 + 645 * t + u * 49 * Math.sin(7 * t),
     ];
   }
+  const knots = [
+    [730,65], [908,36], [1260,345], [1644,279], [1995,38], [2499,117],
+    [2857,359], [3316,255], [3685,43], [4108,104], [4326,267], [4630,344],
+    [5386,24], [6253,279], [6462,346], [7000,112], [7575,41], [7810,330],
+    [8670,52], [8804,165], [9150,348],
+  ];
+  function edge(y) {
+    let i = 0;
+    while (i < knots.length - 2 && knots[i + 1][0] < y) i++;
+    const [from, x] = knots[i], [to, next] = knots[i + 1];
+    const t = Math.min(1, Math.max(0, (y - from) / (to - from)));
+    const center = x + (next - x) * (.5 - .5 * Math.cos(Math.PI * t));
+    const f = (y - 610) * .0091;
+    return [center - 35 - 26 * Math.cos(f) - 16 * Math.sin(.52 * f) + 21 * Math.sin(f * .8 - 1.36), y];
+  }
 
-  // Start each turn in the gap before a section. The two settings per row
-  // are the horizontal positions at its entrance and at its widest bend.
-  const turns = [
-    ['#how', 36, 345], ['#features', 279, 38], ['#goals', 117, 359],
-    ['#calendar', 255, 43], ['.banner-section', 104, 181],
-    ['#details', 267, 344], ['#interactive-demo', 24, 179],
-    ['#cases', 279, 346], ['#pricing', 41, 330], ['.final-section', 52, 165],
-  ].map(([selector, x, bend]) => ({ node: root.querySelector(selector), x, bend }))
-    .filter(turn => turn.node);
+  let scale = 1;
+  function position([x,y]) {
+    const b = bands.find(band => y < band.finish) || bands[bands.length - 1];
+    return [x * scale, b.top + (y - b.start) * b.scale];
+  }
 
-  function fold(start, bend, end) {
-    return (u, t) => {
-      const f = (1 - Math.cos(t * tau)) / 2;
-      const edge = t < .5 ? start : end;
-      const spread = 24 + 34 * f + 14 * Math.sin(t * tau);
-      return [edge + (bend - edge) * f + spread * u, 800 * t];
+  // Each light has a small observation area. Only the compositor moves its
+  // gradient. No scrolling handler, path lookup or JS animation frame loop.
+  const lights = new Map();
+  function addLight(curve, phase, duration, cyan = false) {
+    const track = document.createElement('div');
+    track.className = 'silk-track';
+    const light = document.createElement('span');
+    light.className = cyan ? 'silk-light silk-cyan' : 'silk-light';
+    track.append(light);
+    layer.append(track);
+    lights.set(track, { track, light, curve, phase, duration });
+  }
+  addLight(t => hero(-1, t), .235, 8000);
+  addLight(t => hero(.78, t), .69, 8000, true);
+  for (const [y] of knots.slice(1)) {
+    addLight(t => edge(y + 8 + (t - .5) * 164), .5, 5400 + y % 5 * 460);
+  }
+
+  let shadeZones = [];
+  function frame(item, t) {
+    const [x, y] = position(item.curve(t));
+    const [nx, ny] = position(item.curve(t + .001));
+    const angle = Math.atan2(ny - y, nx - x);
+    // Fade before passing behind text or glass, leaving the crests bright.
+    let strength = Math.min(1, t * 5, (1 - t) * 5);
+    for (const zone of shadeZones) {
+      const distance = Math.max(zone.left - x, x - zone.right, zone.top - y, y - zone.bottom);
+      if (distance < 12) strength = Math.min(strength, zone.min + Math.max(0, distance) / 12);
+    }
+    return {
+      transform: `translate3d(${x.toFixed(1)}px,${(y - item.top).toFixed(1)}px,0) rotate(${angle.toFixed(3)}rad)`,
+      opacity: strength,
     };
   }
-
-  function thread(curve, u) {
-    const pair = ([x, y]) => Math.round(x) + ' ' + Math.round(y);
-    const steps = curve === hero ? 18 : 8;
-    let a = curve(u, 0);
-    let d = 'M' + pair(a);
-    for (let i = 1; i <= steps; i++) {
-      const mid = curve(u, (i - .5) / steps);
-      const b = curve(u, i / steps);
-      const control = mid.map((v, j) => 2 * v - (a[j] + b[j]) / 2);
-      d += 'Q' + pair(control) + ' ' + pair(b);
-      a = b;
-    }
-    if (curve === hero) {
-      const [x, y] = curve(u, 1);
-      const exit = (turns[0]?.x ?? 36) + 24 * u;
-      d += 'C' + pair([x + 20, y + 65]) + ' ' + pair([exit, 815]) + ' ' + pair([exit, 928]);
-    }
-    return d;
-  }
-
-  function makeBand(curve, index) {
-    const isHero = curve === hero;
-    const height = isHero ? 928 : 800;
-    const band = document.createElement('div');
-    band.className = 'silk-band' + (isHero ? ' silk-hero' : '');
-    const ns = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
-    svg.setAttribute('preserveAspectRatio', 'none');
-    const gold = thread(curve, -1);
-    const aqua = thread(curve, .78);
-    const fibers = Array.from({ length: 14 }, (_, i) => thread(curve, (i - 7) / 8)).join('');
-    const strokes = [
-      [gold, '#caff38', 18, .065], [gold, '#ddff68', 5, .16],
-      [gold, '#e7ff89', 1.15, .78], [thread(curve, -.93), '#dcfa58', .8, .48],
-      [fibers, '#b4e941', .73, .21], [thread(curve, .25), '#def975', .85, .5],
-      [aqua, '#54dcf9', 6, .09], [aqua, '#69e1f5', .9, .66],
-    ];
-    for (const [d, color, weight, opacity] of strokes) {
-      const path = document.createElementNS(ns, 'path');
-      path.setAttribute('d', d);
-      path.setAttribute('stroke', color);
-      path.setAttribute('stroke-width', weight);
-      path.setAttribute('stroke-opacity', opacity);
-      svg.append(path);
-    }
-    if (isHero) {
-      // One static path for the fine specks along the edge of the ribbon.
-      const dust = document.createElementNS(ns, 'path');
-      const specks = Array.from({ length: 132 }, (_, i) => {
-        const [x, y] = hero(Math.sin(i * 7), i / 132);
-        return 'M' + Math.round(x + Math.sin(i * 29) * 48) + ' ' + Math.round(y) + 'h.1';
-      });
-      dust.setAttribute('d', specks.join(''));
-      dust.setAttribute('stroke', '#e0fe7380');
-      dust.setAttribute('stroke-width', '1.12');
-      dust.setAttribute('stroke-linecap', 'round');
-      svg.append(dust);
-    }
-    band.append(svg);
-    const pulses = (isHero ? [-1, .78] : [index % 3 === 0 ? .78 : -1]).map(u => {
-      const light = document.createElement('span');
-      light.className = 'silk-light' + (u > 0 ? ' silk-cyan' : '');
-      band.append(light);
-      return { light, u };
-    });
-    layer.append(band);
-    return { band, height, index, curve, pulses, animations: [] };
-  }
-
-  function glide({ curve, index, sx, sy }, { light, u }) {
-    const steps = 40;
-    const frames = Array.from({ length: steps + 1 }, (_, i) => {
-      const t = i / steps;
-      const [x, y] = curve(u, t);
-      const [dx, dy] = curve(u, t + .001);
-      const angle = Math.atan2((dy - y) * sy, (dx - x) * sx);
-      const dim = curve === hero ? (y > 272 && y < 346) || (y > 482 && y < 518) : x > 58 && x < 308;
-      return {
-        transform: `translate3d(${(x * sx).toFixed(1)}px,${(y * sy).toFixed(1)}px,0) rotate(${angle.toFixed(3)}rad)`,
-        opacity: Math.min(1, t * 10, (1 - t) * 9) * (dim ? .24 : 1),
-      };
-    });
-    return light.animate(frames, {
-      duration: curve === hero ? 8000 : 7000 + (index % 4) * 500,
-      iterations: Infinity,
-      iterationStart: curve === hero ? (u < 0 ? .145 : .565) : .12 + index % 5 * .15,
-    });
-  }
-
-  const bands = [makeBand(hero, 0), ...turns.map(({ x, bend }, i) =>
-    makeBand(fold(x, bend, turns[i + 1]?.x ?? 348), i + 1))];
-
   function stop(item) {
-    for (const animation of item.animations) animation.cancel();
-    item.animations = [];
+    item.animation?.cancel();
+    item.animation = null;
   }
   function update(item) {
-    if (!item.visible || !item.sy || document.hidden || reduced.matches || !layer.animate) {
+    if (!item.visible || document.hidden || reduced.matches || !item.light.animate) {
       stop(item);
-    } else if (!item.animations.length) {
-      item.animations = item.pulses.map(pulse => glide(item, pulse));
+      return;
     }
+    if (item.animation) return;
+    const frames = Array.from({ length: 41 }, (_, i) => frame(item, i / 40));
+    item.animation = item.light.animate(frames, {
+      duration: item.duration, iterations: Infinity, iterationStart: item.phase,
+    });
   }
-  function refresh() { bands.forEach(update); }
+  function refresh() { lights.forEach(update); }
 
+  let lastSize = '';
   function measure() {
     const bounds = root.getBoundingClientRect();
-    const edges = [0, ...turns.map(({ node }) => node.getBoundingClientRect().top - bounds.top), bounds.height];
-    bands.forEach((item, i) => {
-      const top = Math.round(edges[i]);
-      const size = Math.max(0, Math.round(edges[i + 1]) - top);
-      const sx = bounds.width / width;
-      const sy = size / item.height;
-      if (item.top !== top) {
-        item.band.style.top = top + 'px';
-        item.top = top;
-      }
-      if (item.sx === sx && item.sy === sy) return;
-      item.band.style.height = size + 'px';
-      item.sx = sx;
-      item.sy = sy;
+    if (!bounds.width || !bounds.height) return;
+    const edges = bands.map(({ node }, i) => i ? Math.round(node.getBoundingClientRect().top - bounds.top) : 0);
+    edges.push(Math.round(bounds.height));
+    const size = [bounds.width, ...edges].join(',');
+    if (lastSize === size) return;
+    lastSize = size;
+    scale = bounds.width / 374;
+    shadeZones = Array.from(root.querySelectorAll(
+      '.hero-description, .hero-install, main .glass, .section-heading, .story-copy, .final-card'
+    ), node => {
+      const box = node.getBoundingClientRect();
+      return {
+        left: box.left - bounds.left, right: box.right - bounds.left,
+        top: box.top - bounds.top, bottom: box.bottom - bounds.top,
+        min: node.classList.contains('glass') ? .06 : .18,
+      };
+    });
+    bands.forEach((b, i) => {
+      b.top = edges[i];
+      const height = edges[i + 1] - b.top;
+      b.scale = height / (b.finish - b.start);
+      b.image.style.top = b.top + 'px';
+      b.image.style.height = height + 'px';
+    });
+    lights.forEach(item => {
       stop(item);
+      item.top = position(item.curve(0))[1] - 18;
+      item.track.style.top = item.top + 'px';
+      item.track.style.height = position(item.curve(1))[1] + 18 - item.top + 'px';
+      Object.assign(item.light.style, frame(item, item.phase));
       update(item);
     });
   }
-
   measure();
   const resize = new ResizeObserver(measure);
   resize.observe(root);
-  for (const { node } of turns) resize.observe(node);
+  bands.forEach(({ node }) => resize.observe(node));
   const visibility = new IntersectionObserver(entries => {
     for (const entry of entries) {
-      const item = bands.find(b => b.band === entry.target);
-      if (!item) continue;
+      const item = lights.get(entry.target);
       item.visible = entry.isIntersecting;
       update(item);
     }
   });
-  bands.forEach(item => visibility.observe(item.band));
+  lights.forEach(item => visibility.observe(item.track));
   reduced.addEventListener('change', refresh);
   document.addEventListener('visibilitychange', refresh);
   return () => {
@@ -260,7 +246,7 @@ function mountMobileSilk(layer) {
     resize.disconnect();
     reduced.removeEventListener('change', refresh);
     document.removeEventListener('visibilitychange', refresh);
-    bands.forEach(stop);
+    lights.forEach(stop);
     layer.replaceChildren();
   };
 }
@@ -474,53 +460,39 @@ function FR({entrance:s}){const n=K.useRef(null),r=K.useRef(null);return K.useEf
   main { --glass-fill: rgba(10, 13, 10, .74); }
   .site-header, .site-header nav, main .glass, .banner-shape, .final-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.silk-band {
+.silk-band, .silk-track {
   position: absolute;
   left: 0;
   width: 100%;
-  overflow: hidden;
-  contain: strict;
-  background: radial-gradient(ellipse 60% 50% at 83% 50%, #99aa271c, transparent);
+  pointer-events: none;
 }
-.silk-band svg { width: 100%; height: 100%; display: block; fill: none; opacity: .52; }
-.silk-hero {
-  background:
-    radial-gradient(ellipse 44% 36% at 92% 32%, #96ad353e, transparent),
-    radial-gradient(ellipse 61% 15% at 36% 58%, #a1b32051, transparent),
-    radial-gradient(ellipse 60% 40% at 68% 42%, #96ad3521, transparent);
-}
-.silk-hero svg { opacity: .94; }
-.silk-band::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse 66% 44% at 48% 27%, #0b120de3 14%, transparent);
-}
-.silk-hero::after {
-  background:
-    radial-gradient(ellipse 44% 6% at 80% 33%, #0b120dd6, transparent),
-    radial-gradient(ellipse 47% 3.2% at 44% 54%, #0b120de6, transparent);
-}
+.silk-band { object-fit: fill; max-height: none; }
 .silk-light {
-  --glint: 207, 255, 66;
+  --glint: 225, 255, 79;
   position: absolute;
-  width: 88px;
-  height: 28px;
-  left: -73px;
-  top: -14px;
-  transform-origin: 73px 14px;
+  width: 112px;
+  height: 44px;
+  left: -90px;
+  top: -22px;
+  transform-origin: 90px 22px;
   opacity: 0;
   background:
-    radial-gradient(circle at 73px 50%, #fff 0 1px, rgba(var(--glint), .92) 2px, transparent 4px),
-    radial-gradient(ellipse 1px 9px at 73px 50%, #fff, transparent),
-    radial-gradient(ellipse 22px 1px at 70px 50%, #ffffd5, transparent),
-    radial-gradient(ellipse 15px 14px at 73px 50%, rgba(var(--glint), .65), transparent),
-    radial-gradient(ellipse 42px 4px at 42px 50%, rgba(var(--glint), .38), transparent);
+    radial-gradient(circle at 90px 50%, #fff 0 1px, #fcffb9 1.5px, transparent 3px),
+    radial-gradient(ellipse 1px 13px at 90px 50%, #fff, transparent),
+    radial-gradient(ellipse 18px 1px at 89px 50%, #fffef2, transparent),
+    radial-gradient(ellipse 19px 18px at 90px 50%, rgba(var(--glint),.85), transparent 40%, transparent),
+    radial-gradient(ellipse 29px 16px at 84px 50%, rgba(var(--glint),.35), transparent),
+    radial-gradient(ellipse 45px 2px at 49px 50%, rgba(var(--glint),.6), transparent);
 }
-.silk-cyan { --glint: 79, 226, 246; }
+.silk-cyan { --glint: 76, 225, 246; }
 @media (max-width: 699px), (pointer: coarse) and (max-height: 540px) {
   .light-flow { display: none; }
-  main { --glass-fill: rgba(10, 15, 11, .9); }
+  .flow-ambience::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(var(--dot-ink) .75px, transparent 1px) 0 0 / 22px 22px;
+  }
   .site-header, .site-header nav, .site-header nav.is-open, main .glass, .banner-shape, .final-card {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
