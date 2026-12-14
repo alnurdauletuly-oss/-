@@ -181,11 +181,12 @@ function mountMobileSilk(layer) {
   const epoch = document.timeline?.currentTime ?? 0;
   function swayFrames({ top, height }) {
     const width = 374 * scale;
-    const amplitude = Math.min(5 * scale, 6);
+    const amplitude = Math.min(7.5 * scale, 9);
     const zoom = 1 + 2 * amplitude / width;
     const phase = y => {
       const b = bands.find(band => y < band.top + band.height) ?? bands.at(-1);
-      return (b.start + (y - b.top) / b.scale) * .0016;
+      // A longer wave keeps the local tilt small as the strands travel farther.
+      return (b.start + (y - b.top) / b.scale) * .0011;
     };
     const from = phase(top), to = phase(top + height);
     return Array.from({ length: 41 }, (_, i) => {
@@ -208,7 +209,7 @@ function mountMobileSilk(layer) {
       return;
     }
     if (item.sway) return;
-    item.sway = element.animate(swayFrames(item), { duration: 10800, iterations: Infinity });
+    item.sway = element.animate(swayFrames(item), { duration: 8600, iterations: Infinity });
     // Bands entering the viewport must join the current wave, not restart it.
     item.sway.startTime = epoch;
     if (!item.light) return;
