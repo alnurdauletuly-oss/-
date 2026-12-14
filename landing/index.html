@@ -79,172 +79,188 @@ function fiberCurve(points, index, xAt) {
   ];
 }
 
-function mountMobileArc(layer) {
+function mountMobileSilk(layer) {
   const root = layer.parentElement;
-  const sections = Array.from(root.querySelectorAll('[data-flow-node]'), section => {
-    const route = (section.dataset.flowMobile || section.dataset.flowNode)
-      .split(';').map(point => point.split('/').map(Number));
-    const bends = (section.dataset.flowGlow || '').split(' ').filter(Boolean).map(value => {
-      const element = document.createElement('span');
-      element.className = 'flow-bend';
-      return { index: Number(value), element };
-    });
-    return { section, route, bends };
-  });
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const tau = 2 * Math.PI;
+  const width = 374;
 
-  function svgElement(name, attributes) {
-    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
-    for (const [attribute, value] of Object.entries(attributes)) node.setAttribute(attribute, value);
-    return node;
+  // Coordinates of the fold in the 374px mobile design. Both the static
+  // threads and the glints use the same curves, without measuring SVG paths.
+  function hero(u, t) {
+    return [
+      388 - 265 * t + 45 * Math.sin(t * tau - .56) + u * (43 + 47 * Math.cos(t * tau + .85)),
+      28 + 645 * t + u * 49 * Math.sin(7 * t),
+    ];
   }
 
-  const svg = svgElement('svg', { class: 'mobile-thin-arc', fill: 'none' });
-  const strands = [
-    [0, '#9eeb17', 19, .14],
-    [0, '#a9fa29', 7, .25],
-    [-9, '#b1e93c', .82, .39],
-    [9, '#7ccd59', 1, .47],
-    [0, '#d6ff8d', 1.7, .72],
-  ].map(([offset, color, width, opacity]) => {
-    const path = svgElement('path', { stroke: color, 'stroke-width': width, 'stroke-opacity': opacity });
-    svg.append(path);
-    return { offset, path };
-  });
-  const center = strands.at(-1).path;
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const pulseLayer = document.createElement('div');
-  pulseLayer.className = 'mobile-arc-pulses';
-  layer.replaceChildren(...sections.flatMap(({ bends }) => bends.map(({ element }) => element)), svg, pulseLayer);
+  // Start each turn in the gap before a section. The two settings per row
+  // are the horizontal positions at its entrance and at its widest bend.
+  const turns = [
+    ['#how', 36, 345], ['#features', 279, 38], ['#goals', 117, 359],
+    ['#calendar', 255, 43], ['.banner-section', 104, 181],
+    ['#details', 267, 344], ['#interactive-demo', 24, 179],
+    ['#cases', 279, 346], ['#pricing', 41, 330], ['.final-section', 52, 165],
+  ].map(([selector, x, bend]) => ({ node: root.querySelector(selector), x, bend }))
+    .filter(turn => turn.node);
 
-  const bands = new Map();
-  const visibleBands = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      const band = bands.get(entry.target);
-      if (!band) continue;
-      if (entry.isIntersecting) {
-        if (!band.animation) band.animation = animatePulse(band);
-      } else {
-        band.animation?.cancel();
-        band.animation = null;
-      }
+  function fold(start, bend, end) {
+    return (u, t) => {
+      const f = (1 - Math.cos(t * tau)) / 2;
+      const edge = t < .5 ? start : end;
+      const spread = 24 + 34 * f + 14 * Math.sin(t * tau);
+      return [edge + (bend - edge) * f + spread * u, 800 * t];
+    };
+  }
+
+  function thread(curve, u) {
+    const pair = ([x, y]) => Math.round(x) + ' ' + Math.round(y);
+    const steps = curve === hero ? 18 : 8;
+    let a = curve(u, 0);
+    let d = 'M' + pair(a);
+    for (let i = 1; i <= steps; i++) {
+      const mid = curve(u, (i - .5) / steps);
+      const b = curve(u, i / steps);
+      const control = mid.map((v, j) => 2 * v - (a[j] + b[j]) / 2);
+      d += 'Q' + pair(control) + ' ' + pair(b);
+      a = b;
     }
-  });
+    if (curve === hero) {
+      const [x, y] = curve(u, 1);
+      const exit = (turns[0]?.x ?? 36) + 24 * u;
+      d += 'C' + pair([x + 20, y + 65]) + ' ' + pair([exit, 815]) + ' ' + pair([exit, 928]);
+    }
+    return d;
+  }
 
-  function animatePulse({ pulse, start, end, top, index }) {
-    const length = end - start;
-    const steps = Math.max(2, Math.ceil(length / 18));
-    const frames = Array.from({ length: steps + 1 }, (_, frame) => {
-      const offset = frame / steps;
-      const distance = start + length * offset;
-      const point = center.getPointAtLength(distance);
-      const next = center.getPointAtLength(Math.min(distance + 1, end));
-      const previous = center.getPointAtLength(Math.max(distance - 1, start));
-      const angle = Math.atan2(next.y - previous.y, next.x - previous.x);
+  function makeBand(curve, index) {
+    const isHero = curve === hero;
+    const height = isHero ? 928 : 800;
+    const band = document.createElement('div');
+    band.className = 'silk-band' + (isHero ? ' silk-hero' : '');
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const gold = thread(curve, -1);
+    const aqua = thread(curve, .78);
+    const fibers = Array.from({ length: 14 }, (_, i) => thread(curve, (i - 7) / 8)).join('');
+    const strokes = [
+      [gold, '#caff38', 18, .065], [gold, '#ddff68', 5, .16],
+      [gold, '#e7ff89', 1.15, .78], [thread(curve, -.93), '#dcfa58', .8, .48],
+      [fibers, '#b4e941', .73, .21], [thread(curve, .25), '#def975', .85, .5],
+      [aqua, '#54dcf9', 6, .09], [aqua, '#69e1f5', .9, .66],
+    ];
+    for (const [d, color, weight, opacity] of strokes) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('stroke', color);
+      path.setAttribute('stroke-width', weight);
+      path.setAttribute('stroke-opacity', opacity);
+      svg.append(path);
+    }
+    if (isHero) {
+      // One static path for the fine specks along the edge of the ribbon.
+      const dust = document.createElementNS(ns, 'path');
+      const specks = Array.from({ length: 132 }, (_, i) => {
+        const [x, y] = hero(Math.sin(i * 7), i / 132);
+        return 'M' + Math.round(x + Math.sin(i * 29) * 48) + ' ' + Math.round(y) + 'h.1';
+      });
+      dust.setAttribute('d', specks.join(''));
+      dust.setAttribute('stroke', '#e0fe7380');
+      dust.setAttribute('stroke-width', '1.12');
+      dust.setAttribute('stroke-linecap', 'round');
+      svg.append(dust);
+    }
+    band.append(svg);
+    const pulses = (isHero ? [-1, .78] : [index % 3 === 0 ? .78 : -1]).map(u => {
+      const light = document.createElement('span');
+      light.className = 'silk-light' + (u > 0 ? ' silk-cyan' : '');
+      band.append(light);
+      return { light, u };
+    });
+    layer.append(band);
+    return { band, height, index, curve, pulses, animations: [] };
+  }
+
+  function glide({ curve, index, sx, sy }, { light, u }) {
+    const steps = 40;
+    const frames = Array.from({ length: steps + 1 }, (_, i) => {
+      const t = i / steps;
+      const [x, y] = curve(u, t);
+      const [dx, dy] = curve(u, t + .001);
+      const angle = Math.atan2((dy - y) * sy, (dx - x) * sx);
+      const dim = curve === hero ? (y > 272 && y < 346) || (y > 482 && y < 518) : x > 58 && x < 308;
       return {
-        offset,
-        transform: `translate3d(${point.x.toFixed(2)}px, ${(point.y - top).toFixed(2)}px, 0) rotate(${angle.toFixed(3)}rad)`,
-        opacity: Math.min(1, offset / .11, (1 - offset) / .14),
+        transform: `translate3d(${(x * sx).toFixed(1)}px,${(y * sy).toFixed(1)}px,0) rotate(${angle.toFixed(3)}rad)`,
+        opacity: Math.min(1, t * 10, (1 - t) * 9) * (dim ? .24 : 1),
       };
     });
-    return pulse.animate(frames, {
-      duration: Math.max(2600, length * 11),
+    return light.animate(frames, {
+      duration: curve === hero ? 8000 : 7000 + (index % 4) * 500,
       iterations: Infinity,
-      iterationStart: index === 0 ? .58 : .18 + index % 4 * .13,
+      iterationStart: curve === hero ? (u < 0 ? .145 : .565) : .12 + index % 5 * .15,
     });
   }
 
-  function clearPulses() {
-    visibleBands.disconnect();
-    for (const band of bands.values()) band.animation?.cancel();
-    bands.clear();
-    pulseLayer.replaceChildren();
-  }
+  const bands = [makeBand(hero, 0), ...turns.map(({ x, bend }, i) =>
+    makeBand(fold(x, bend, turns[i + 1]?.x ?? 348), i + 1))];
 
-  function mountPulses(width) {
-    clearPulses();
-    if (reducedMotion.matches || typeof pulseLayer.animate !== 'function') return;
-    const length = center.getTotalLength();
-    const count = Math.max(1, Math.ceil(length / Math.min(560, Math.max(355, width * 1.25))));
-    for (let index = 0; index < count; index++) {
-      const start = index * length / count;
-      const end = (index + 1) * length / count;
-      const top = Math.max(0, center.getPointAtLength(start).y);
-      const height = center.getPointAtLength(end).y - top;
-      if (height < 18) continue;
-      const track = document.createElement('div');
-      track.className = 'mobile-arc-track';
-      track.style.top = top + 'px';
-      track.style.height = height + 'px';
-      const pulse = document.createElement('span');
-      pulse.className = 'mobile-arc-pulse';
-      track.append(pulse);
-      pulseLayer.append(track);
-      bands.set(track, { pulse, start, end, top, index, animation: null });
-      visibleBands.observe(track);
+  function stop(item) {
+    for (const animation of item.animations) animation.cancel();
+    item.animations = [];
+  }
+  function update(item) {
+    if (!item.visible || !item.sy || document.hidden || reduced.matches || !layer.animate) {
+      stop(item);
+    } else if (!item.animations.length) {
+      item.animations = item.pulses.map(pulse => glide(item, pulse));
     }
   }
-
-  const heroCoordinates = [[404,-30], [357,128], [373,233], [325,339], [290,421], [238,474], [285,557], [315,605], [341,620], [403,725]];
-  const sectionCenters = [.93, .10, .91, .11, .93, .82, .14, .91, .10];
-  let previousSize = '';
+  function refresh() { bands.forEach(update); }
 
   function measure() {
     const bounds = root.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const sectionsOnPage = sections.map(({ section, route, bends }) => {
-      const rect = section.getBoundingClientRect();
-      const top = rect.top - bounds.top;
-      for (const { element, index } of bends) {
-        const [x, y] = route[index];
-        element.style.left = x * bounds.width + 'px';
-        element.style.top = top + y * rect.height + 'px';
+    const edges = [0, ...turns.map(({ node }) => node.getBoundingClientRect().top - bounds.top), bounds.height];
+    bands.forEach((item, i) => {
+      const top = Math.round(edges[i]);
+      const size = Math.max(0, Math.round(edges[i + 1]) - top);
+      const sx = bounds.width / width;
+      const sy = size / item.height;
+      if (item.top !== top) {
+        item.band.style.top = top + 'px';
+        item.top = top;
       }
-      return { top, height: rect.height };
+      if (item.sx === sx && item.sy === sy) return;
+      item.band.style.height = size + 'px';
+      item.sx = sx;
+      item.sy = sy;
+      stop(item);
+      update(item);
     });
-    const size = JSON.stringify([bounds.width, bounds.height, sectionsOnPage, reducedMotion.matches]);
-    if (size === previousSize) return;
-    previousSize = size;
-
-    const [hero, ...rest] = sectionsOnPage;
-    const heroScale = hero.height / 864;
-    const head = heroCoordinates.map(([x, y]) => ({ x: x * bounds.width / 374, y: hero.top + (y - 63) * heroScale }));
-    const tail = [
-      head.at(-1),
-      ...rest.map(({ top, height }, index) => ({
-        x: bounds.width * (sectionCenters[index] ?? .82),
-        y: top + height * .49,
-      })),
-      { x: bounds.width * .3, y: bounds.height + 12 },
-    ];
-    const pair = (x, y) => Math.round(x) + ' ' + Math.round(y);
-    svg.setAttribute('viewBox', '0 0 ' + bounds.width + ' ' + bounds.height);
-
-    for (const { offset, path } of strands) {
-      const command = point => pair(point.x + offset, point.y);
-      let commands = 'M ' + command(head[0]);
-      for (let index = 1; index < head.length; index += 3) {
-        commands += ' C ' + head.slice(index, index + 3).map(command).join(' ');
-      }
-      for (let index = 0; index < tail.length - 1; index++) {
-        const next = tail[index+1];
-        const bend = (next.y - tail[index].y) * .44;
-        commands += ' C '
-          + pair(tail[index].x + offset, tail[index].y + bend) + ' '
-          + pair(next.x + offset, next.y - bend) + ' ' + command(next);
-      }
-      path.setAttribute('d', commands);
-    }
-    mountPulses(bounds.width);
   }
 
-  const observer = new ResizeObserver(measure);
-  observer.observe(root);
-  reducedMotion.addEventListener('change', measure);
   measure();
+  const resize = new ResizeObserver(measure);
+  resize.observe(root);
+  for (const { node } of turns) resize.observe(node);
+  const visibility = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const item = bands.find(b => b.band === entry.target);
+      if (!item) continue;
+      item.visible = entry.isIntersecting;
+      update(item);
+    }
+  });
+  bands.forEach(item => visibility.observe(item.band));
+  reduced.addEventListener('change', refresh);
+  document.addEventListener('visibilitychange', refresh);
   return () => {
-    observer.disconnect();
-    reducedMotion.removeEventListener('change', measure);
-    clearPulses();
+    visibility.disconnect();
+    resize.disconnect();
+    reduced.removeEventListener('change', refresh);
+    document.removeEventListener('visibilitychange', refresh);
+    bands.forEach(stop);
     layer.replaceChildren();
   };
 }
@@ -256,7 +272,7 @@ function FR({entrance:s}){const n=K.useRef(null),r=K.useRef(null);return K.useEf
   let stop;
   function updateMode() {
     stop?.();
-    stop = mobile.matches ? mountMobileArc(r.current) : mountDesktopFlow(n.current, r.current);
+    stop = mobile.matches ? mountMobileSilk(r.current) : mountDesktopFlow(n.current, r.current);
   }
   mobile.addEventListener('change', updateMode);
   updateMode();
@@ -458,20 +474,58 @@ function FR({entrance:s}){const n=K.useRef(null),r=K.useRef(null);return K.useEf
   main { --glass-fill: rgba(10, 13, 10, .74); }
   .site-header, .site-header nav, main .glass, .banner-shape, .final-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.mobile-thin-arc, .mobile-arc-pulses { position: absolute; inset: 0; width: 100%; height: 100%; }
-.mobile-arc-track { position: absolute; left: 0; width: 100%; }
-.mobile-arc-pulse {
+.silk-band {
   position: absolute;
-  top: -6px;
-  left: -19px;
-  width: 29px;
-  height: 12px;
-  opacity: 0;
-  transform-origin: 19px 6px;
-  background: radial-gradient(ellipse at 66% 50%, #efffd5 0 10%, #cfff70e0 18%, #b8f45572 34%, #b4ef3100 68%);
+  left: 0;
+  width: 100%;
+  overflow: hidden;
+  contain: strict;
+  background: radial-gradient(ellipse 60% 50% at 83% 50%, #99aa271c, transparent);
 }
+.silk-band svg { width: 100%; height: 100%; display: block; fill: none; opacity: .52; }
+.silk-hero {
+  background:
+    radial-gradient(ellipse 44% 36% at 92% 32%, #96ad353e, transparent),
+    radial-gradient(ellipse 61% 15% at 36% 58%, #a1b32051, transparent),
+    radial-gradient(ellipse 60% 40% at 68% 42%, #96ad3521, transparent);
+}
+.silk-hero svg { opacity: .94; }
+.silk-band::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 66% 44% at 48% 27%, #0b120de3 14%, transparent);
+}
+.silk-hero::after {
+  background:
+    radial-gradient(ellipse 44% 6% at 80% 33%, #0b120dd6, transparent),
+    radial-gradient(ellipse 47% 3.2% at 44% 54%, #0b120de6, transparent);
+}
+.silk-light {
+  --glint: 207, 255, 66;
+  position: absolute;
+  width: 88px;
+  height: 28px;
+  left: -73px;
+  top: -14px;
+  transform-origin: 73px 14px;
+  opacity: 0;
+  background:
+    radial-gradient(circle at 73px 50%, #fff 0 1px, rgba(var(--glint), .92) 2px, transparent 4px),
+    radial-gradient(ellipse 1px 9px at 73px 50%, #fff, transparent),
+    radial-gradient(ellipse 22px 1px at 70px 50%, #ffffd5, transparent),
+    radial-gradient(ellipse 15px 14px at 73px 50%, rgba(var(--glint), .65), transparent),
+    radial-gradient(ellipse 42px 4px at 42px 50%, rgba(var(--glint), .38), transparent);
+}
+.silk-cyan { --glint: 79, 226, 246; }
 @media (max-width: 699px), (pointer: coarse) and (max-height: 540px) {
   .light-flow { display: none; }
+  main { --glass-fill: rgba(10, 15, 11, .9); }
+  .site-header, .site-header nav, .site-header nav.is-open, main .glass, .banner-shape, .final-card {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .site-header { background: #080a08; }
 }
 </style>
   </head>
