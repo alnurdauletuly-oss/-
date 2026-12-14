@@ -96,6 +96,7 @@ function mountMobileSilk(layer) {
   const end = 9185;
   const base = location.pathname.endsWith('/landing') ? './landing/' : './';
   const texture = i => base + 'silk-31/silk-' + i + '.webp';
+  const canFlow = CSS.supports('mask-image', 'url("")') || CSS.supports('-webkit-mask-image', 'url("")');
   const motion = new Map();
   const bands = sections.map(([selector, start], i) => {
     const node = root.querySelector(selector);
@@ -127,14 +128,14 @@ function mountMobileSilk(layer) {
     [5386,24], [6253,279], [6462,346], [7000,112], [7575,41], [7810,330],
     [8670,52], [8804,165], [9150,348],
   ];
-  function edge(y) {
+  function edge(y, u = -1) {
     let i = 0;
     while (i < knots.length - 2 && knots[i + 1][0] < y) i++;
     const [from, x] = knots[i], [to, next] = knots[i + 1];
     const t = Math.min(1, Math.max(0, (y - from) / (to - from)));
     const center = x + (next - x) * (.5 - .5 * Math.cos(Math.PI * t));
     const f = (y - 610) * .0091;
-    return [center - 35 - 26 * Math.cos(f) - 16 * Math.sin(.52 * f) + 21 * Math.sin(f * .8 - 1.36), y];
+    return [center + u * (35 + 26 * Math.cos(f) + 16 * Math.sin(.52 * f)) + 21 * Math.sin(f * .8 + u * 1.36), y];
   }
 
   let scale = 1;
@@ -160,6 +161,61 @@ function mountMobileSilk(layer) {
   }
 
   let shadeZones = [];
+  const repeat = 360;
+  // Trace the original filaments once. A repeating strip travels down through
+  // this stationary stencil, so the moving highlights follow even tight bends.
+  function filamentPaths({ start, finish }) {
+    const lines = [];
+    function trace(curve, steps, width, opacity) {
+      const points = Array.from({ length: steps + 1 }, (_, i) => {
+        const [x, y] = curve(i / steps);
+        return x.toFixed(1) + ',' + (y - start).toFixed(1);
+      });
+      lines.push(`<polyline points="${points.join(' ')}" stroke-width="${width}" opacity="${opacity}"/>`);
+    }
+    const low = Math.max(704, start);
+    for (const [u, width, alpha] of [
+      [-1, 1.7, .95], [-.91, 1, .67], [-.68, .8, .52], [-.59, 1.35, .91],
+      [-.2, .9, .5], [.17, .8, .58], [.25, 1.4, .85], [.78, 1, .55],
+    ]) {
+      if (!start) trace(t => hero(u, t), 76, width, alpha);
+      trace(t => edge(low + t * (finish - low), u), Math.ceil((finish - low) / 10), width, alpha);
+    }
+    return lines.join('');
+  }
+  function layoutCurrent(b) {
+    if (!canFlow || !b.height || (reduced.matches && !b.stencil)) return;
+    if (!b.stencil) {
+      b.stencil = document.createElement('div');
+      b.stencil.className = 'silk-stencil';
+      b.current = document.createElement('div');
+      b.current.className = 'silk-current';
+      b.stencil.append(b.current);
+      b.image.after(b.stencil);
+      b.paths = filamentPaths(b);
+    }
+    const h = b.finish - b.start;
+    const shade = shadeZones.filter(z => z.bottom > b.top && z.top < b.top + b.height)
+      .map(z => {
+        const x = z.left / scale, y = (z.top - b.top) / b.scale;
+        const width = (z.right - z.left) / scale, height = (z.bottom - z.top) / b.scale;
+        return `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="12" opacity="${1 - z.min}"/>`;
+      }).join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 374 ${h}" preserveAspectRatio="none">
+      <mask id="shade"><rect width="374" height="${h}" fill="white"/>
+        <g stroke="black" stroke-width="14" stroke-opacity=".36">${shade}</g>
+      </mask>
+      <g mask="url(#shade)" stroke="white" fill="none" stroke-linejoin="round">${b.paths}</g></svg>`;
+    const mask = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
+    const style = b.stencil.style;
+    style.top = b.top + 'px';
+    style.height = b.height + 'px';
+    style.webkitMaskImage = style.maskImage = mask;
+    // Keep the same texture phase on both sides of every section boundary.
+    b.current.style.setProperty('--period', repeat + 'px');
+    b.current.style.setProperty('--slant', Math.atan(72 / (374 * scale)) + 'rad');
+    b.current.style.backgroundPositionY = -(b.top % repeat) + 'px';
+  }
   function frame(item, t) {
     const [x, y] = position(item.curve(t));
     const [nx, ny] = position(item.curve(t + .001));
@@ -181,11 +237,10 @@ function mountMobileSilk(layer) {
   const epoch = document.timeline?.currentTime ?? 0;
   function swayFrames({ top, height }) {
     const width = 374 * scale;
-    const amplitude = Math.min(7.5 * scale, 9);
+    const amplitude = Math.min(4 * scale, 5);
     const zoom = 1 + 2 * amplitude / width;
     const phase = y => {
       const b = bands.find(band => y < band.top + band.height) ?? bands.at(-1);
-      // A longer wave keeps the local tilt small as the strands travel farther.
       return (b.start + (y - b.top) / b.scale) * .0011;
     };
     const from = phase(top), to = phase(top + height);
@@ -198,6 +253,9 @@ function mountMobileSilk(layer) {
     });
   }
   function stop(item) {
+    item.drift?.cancel();
+    item.flow?.cancel();
+    item.drift = item.flow = null;
     item.sway?.cancel();
     item.sway = null;
     item.animation?.cancel();
@@ -209,12 +267,24 @@ function mountMobileSilk(layer) {
       return;
     }
     if (item.sway) return;
-    item.sway = element.animate(swayFrames(item), { duration: 8600, iterations: Infinity });
+    const frames = swayFrames(item);
+    const timing = { duration: 10800, iterations: Infinity };
+    item.sway = element.animate(frames, timing);
     // Bands entering the viewport must join the current wave, not restart it.
     item.sway.startTime = epoch;
-    if (!item.light) return;
-    const frames = Array.from({ length: 41 }, (_, i) => frame(item, i / 40));
-    item.animation = item.light.animate(frames, {
+    if (item.image) {
+      if (!item.stencil) layoutCurrent(item);
+      if (!item.current) return;
+      item.drift = item.stencil.animate(frames, timing);
+      item.flow = item.current.animate([
+        { transform: `translateY(-${repeat}px)`, opacity: 1 },
+        { transform: 'translateY(0px)', opacity: 1 },
+      ], { duration: 6000, iterations: Infinity });
+      item.drift.startTime = item.flow.startTime = epoch;
+      return;
+    }
+    const pulses = Array.from({ length: 41 }, (_, i) => frame(item, i / 40));
+    item.animation = item.light.animate(pulses, {
       duration: item.duration, iterations: Infinity, iterationStart: item.phase,
     });
   }
@@ -233,10 +303,14 @@ function mountMobileSilk(layer) {
     shadeZones = Array.from(root.querySelectorAll(
       '.hero-description, .hero-install, main .glass, .section-heading, .story-copy, .final-card'
     ), node => {
-      const box = node.getBoundingClientRect();
+      // Layout offsets ignore the temporary entrance transforms on cards.
+      let left = 0, top = 0;
+      for (let el = node; el && el !== root; el = el.offsetParent) {
+        left += el.offsetLeft;
+        top += el.offsetTop;
+      }
       return {
-        left: box.left - bounds.left, right: box.right - bounds.left,
-        top: box.top - bounds.top, bottom: box.bottom - bounds.top,
+        left, right: left + node.offsetWidth, top, bottom: top + node.offsetHeight,
         min: node.classList.contains('glass') ? .06 : .18,
       };
     });
@@ -247,6 +321,7 @@ function mountMobileSilk(layer) {
       b.scale = b.height / (b.finish - b.start);
       b.image.style.top = b.top + 'px';
       b.image.style.height = b.height + 'px';
+      layoutCurrent(b);
     });
     motion.forEach((item, track) => {
       if (!item.light) return;
@@ -491,13 +566,28 @@ function FR({entrance:s}){const n=K.useRef(null),r=K.useRef(null);return K.useEf
   main { --glass-fill: rgba(10, 13, 10, .74); }
   .site-header, .site-header nav, main .glass, .banner-shape, .final-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.silk-band, .silk-track {
+.silk-band, .silk-track, .silk-stencil {
   position: absolute;
   left: 0;
   width: 100%;
   pointer-events: none;
 }
 .silk-band { object-fit: fill; max-height: none; }
+.silk-stencil {
+  overflow: hidden;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+.silk-current {
+  height: calc(100% + var(--period));
+  opacity: 0;
+  background:
+    linear-gradient(calc(180deg - var(--slant)), transparent 17%, #dafe5355 25%, #fffeb8 32%, transparent 37%, #31471580 41%, transparent 49%),
+    linear-gradient(calc(180deg + var(--slant) * .65), transparent 34%, #c3ff5755 45%, #ceff7bdd 50%, transparent 54%),
+    linear-gradient(calc(180deg - var(--slant) * .75), transparent 52%, #e5fc4877 61%, #ffffba 67%, transparent 72%, #2d481577 77%, transparent 85%),
+    linear-gradient(180deg, transparent 81%, #a5ffff88 91%, transparent 99%);
+  background-size: 100% var(--period);
+}
 .silk-light {
   --glint: 225, 255, 79;
   position: absolute;
