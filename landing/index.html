@@ -96,6 +96,7 @@ function mountMobileSilk(layer) {
   const end = 9185;
   const base = location.pathname.endsWith('/landing') ? './landing/' : './';
   const texture = i => base + 'silk-31/silk-' + i + '.webp';
+  const motion = new Map();
   const bands = sections.map(([selector, start], i) => {
     const node = root.querySelector(selector);
     const image = new Image();
@@ -107,7 +108,9 @@ function mountMobileSilk(layer) {
     image.onerror = () => { image.hidden = true; };
     image.src = texture(i);
     layer.append(image);
-    return { node, image, start, finish: sections[i + 1]?.[1] ?? end };
+    const band = { node, image, start, finish: sections[i + 1]?.[1] ?? end };
+    motion.set(image, band);
+    return band;
   });
 
   // Follow the very same filaments used to draw the still background.
@@ -140,9 +143,7 @@ function mountMobileSilk(layer) {
     return [x * scale, b.top + (y - b.start) * b.scale];
   }
 
-  // Each light has a small observation area. Only the compositor moves its
-  // gradient. No scrolling handler, path lookup or JS animation frame loop.
-  const lights = new Map();
+  // A light moves along its own path inside a track that sways with the silk.
   function addLight(curve, phase, duration, cyan = false) {
     const track = document.createElement('div');
     track.className = 'silk-track';
@@ -150,7 +151,7 @@ function mountMobileSilk(layer) {
     light.className = cyan ? 'silk-light silk-cyan' : 'silk-light';
     track.append(light);
     layer.append(track);
-    lights.set(track, { track, light, curve, phase, duration });
+    motion.set(track, { light, curve, phase, duration });
   }
   addLight(t => hero(-1, t), .235, 8000);
   addLight(t => hero(.78, t), .69, 8000, true);
@@ -174,22 +175,49 @@ function mountMobileSilk(layer) {
       opacity: strength,
     };
   }
+  // Adjacent bands sample the same wave at their shared edge. Interpolate
+  // the two horizontal offsets with a shear, keeping every row at its old Y.
+  // The small horizontal overscan keeps the edges covered even at full sway.
+  const epoch = document.timeline?.currentTime ?? 0;
+  function swayFrames({ top, height }) {
+    const width = 374 * scale;
+    const amplitude = Math.min(5 * scale, 6);
+    const zoom = 1 + 2 * amplitude / width;
+    const phase = y => {
+      const b = bands.find(band => y < band.top + band.height) ?? bands.at(-1);
+      return (b.start + (y - b.top) / b.scale) * .0016;
+    };
+    const from = phase(top), to = phase(top + height);
+    return Array.from({ length: 41 }, (_, i) => {
+      const t = i * Math.PI / 20;
+      const a = amplitude * Math.sin(t - from);
+      const b = amplitude * Math.sin(t - to);
+      const tilt = Math.atan((b - a) / height);
+      return { transform: `translateX(${(a + b) / 2}px) skewX(${tilt}rad) scaleX(${zoom})` };
+    });
+  }
   function stop(item) {
+    item.sway?.cancel();
+    item.sway = null;
     item.animation?.cancel();
     item.animation = null;
   }
-  function update(item) {
-    if (!item.visible || document.hidden || reduced.matches || !item.light.animate) {
+  function update(item, element) {
+    if (!item.visible || !item.height || document.hidden || reduced.matches || !element.animate) {
       stop(item);
       return;
     }
-    if (item.animation) return;
+    if (item.sway) return;
+    item.sway = element.animate(swayFrames(item), { duration: 10800, iterations: Infinity });
+    // Bands entering the viewport must join the current wave, not restart it.
+    item.sway.startTime = epoch;
+    if (!item.light) return;
     const frames = Array.from({ length: 41 }, (_, i) => frame(item, i / 40));
     item.animation = item.light.animate(frames, {
       duration: item.duration, iterations: Infinity, iterationStart: item.phase,
     });
   }
-  function refresh() { lights.forEach(update); }
+  function refresh() { motion.forEach(update); }
 
   let lastSize = '';
   function measure() {
@@ -211,21 +239,23 @@ function mountMobileSilk(layer) {
         min: node.classList.contains('glass') ? .06 : .18,
       };
     });
+    motion.forEach(stop);
     bands.forEach((b, i) => {
       b.top = edges[i];
-      const height = edges[i + 1] - b.top;
-      b.scale = height / (b.finish - b.start);
+      b.height = edges[i + 1] - b.top;
+      b.scale = b.height / (b.finish - b.start);
       b.image.style.top = b.top + 'px';
-      b.image.style.height = height + 'px';
+      b.image.style.height = b.height + 'px';
     });
-    lights.forEach(item => {
-      stop(item);
+    motion.forEach((item, track) => {
+      if (!item.light) return;
       item.top = position(item.curve(0))[1] - 18;
-      item.track.style.top = item.top + 'px';
-      item.track.style.height = position(item.curve(1))[1] + 18 - item.top + 'px';
+      item.height = position(item.curve(1))[1] + 18 - item.top;
+      track.style.top = item.top + 'px';
+      track.style.height = item.height + 'px';
       Object.assign(item.light.style, frame(item, item.phase));
-      update(item);
     });
+    refresh();
   }
   measure();
   const resize = new ResizeObserver(measure);
@@ -233,12 +263,12 @@ function mountMobileSilk(layer) {
   bands.forEach(({ node }) => resize.observe(node));
   const visibility = new IntersectionObserver(entries => {
     for (const entry of entries) {
-      const item = lights.get(entry.target);
+      const item = motion.get(entry.target);
       item.visible = entry.isIntersecting;
-      update(item);
+      update(item, entry.target);
     }
-  });
-  lights.forEach(item => visibility.observe(item.track));
+  }, { rootMargin: '120px 0px' });
+  motion.forEach((item, element) => visibility.observe(element));
   reduced.addEventListener('change', refresh);
   document.addEventListener('visibilitychange', refresh);
   return () => {
@@ -246,7 +276,7 @@ function mountMobileSilk(layer) {
     resize.disconnect();
     reduced.removeEventListener('change', refresh);
     document.removeEventListener('visibilitychange', refresh);
-    lights.forEach(stop);
+    motion.forEach(stop);
     layer.replaceChildren();
   };
 }
