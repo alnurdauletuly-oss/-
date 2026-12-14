@@ -79,86 +79,172 @@ function fiberCurve(points, index, xAt) {
   ];
 }
 
-function mountMobileStaticFlow(layer) {
+function mountMobileArc(layer) {
   const root = layer.parentElement;
   const sections = Array.from(root.querySelectorAll('[data-flow-node]'), section => {
-    const route = section.dataset.flowMobile || section.dataset.flowNode;
-    const anchors = route.split(';').map(point => point.split('/').map(Number));
+    const route = (section.dataset.flowMobile || section.dataset.flowNode)
+      .split(';').map(point => point.split('/').map(Number));
     const bends = (section.dataset.flowGlow || '').split(' ').filter(Boolean).map(value => {
       const element = document.createElement('span');
       element.className = 'flow-bend';
       return { index: Number(value), element };
     });
-    return { section, anchors, bends };
+    return { section, route, bends };
   });
 
-  function element(name, attributes) {
+  function svgElement(name, attributes) {
     const node = document.createElementNS('http://www.w3.org/2000/svg', name);
     for (const [attribute, value] of Object.entries(attributes)) node.setAttribute(attribute, value);
     return node;
   }
 
-  const svg = element('svg', { class: 'mobile-static-flow', fill: 'none' });
-  const strands = Array.from({ length: 14 }, (_, index) => {
-    const band = index / 13 * 2 - 1;
-    const accent = index === 6 || index === 8;
-    const path = element('path', {
-      stroke: accent ? '#72dddc' : index % 3 === 0 ? '#cff678' : '#9ec949',
-      'stroke-width': accent ? '1.1' : '.8',
-      'stroke-opacity': accent ? '.49' : index % 3 === 0 ? '.39' : '.25',
-    });
+  const svg = svgElement('svg', { class: 'mobile-thin-arc', fill: 'none' });
+  const strands = [
+    [0, '#9eeb17', 19, .14],
+    [0, '#a9fa29', 7, .25],
+    [-9, '#b1e93c', .82, .39],
+    [9, '#7ccd59', 1, .47],
+    [0, '#d6ff8d', 1.7, .72],
+  ].map(([offset, color, width, opacity]) => {
+    const path = svgElement('path', { stroke: color, 'stroke-width': width, 'stroke-opacity': opacity });
     svg.append(path);
-    return { band, path };
+    return { offset, path };
   });
-  const sparks = sections.map((_, index) => {
-    const dot = element('circle', {
-      r: index % 3 === 0 ? '1.4' : '1',
-      fill: index % 4 === 0 ? '#c6fbff' : '#e0ff94',
-      opacity: '.72',
+  const center = strands.at(-1).path;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const pulseLayer = document.createElement('div');
+  pulseLayer.className = 'mobile-arc-pulses';
+  layer.replaceChildren(...sections.flatMap(({ bends }) => bends.map(({ element }) => element)), svg, pulseLayer);
+
+  const bands = new Map();
+  const visibleBands = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const band = bands.get(entry.target);
+      if (!band) continue;
+      if (entry.isIntersecting) {
+        if (!band.animation) band.animation = animatePulse(band);
+      } else {
+        band.animation?.cancel();
+        band.animation = null;
+      }
+    }
+  });
+
+  function animatePulse({ pulse, start, end, top, index }) {
+    const length = end - start;
+    const steps = Math.max(2, Math.ceil(length / 18));
+    const frames = Array.from({ length: steps + 1 }, (_, frame) => {
+      const offset = frame / steps;
+      const distance = start + length * offset;
+      const point = center.getPointAtLength(distance);
+      const next = center.getPointAtLength(Math.min(distance + 1, end));
+      const previous = center.getPointAtLength(Math.max(distance - 1, start));
+      const angle = Math.atan2(next.y - previous.y, next.x - previous.x);
+      return {
+        offset,
+        transform: `translate3d(${point.x.toFixed(2)}px, ${(point.y - top).toFixed(2)}px, 0) rotate(${angle.toFixed(3)}rad)`,
+        opacity: Math.min(1, offset / .11, (1 - offset) / .14),
+      };
     });
-    svg.append(dot);
-    return dot;
-  });
-  layer.replaceChildren(...sections.flatMap(({ bends }) => bends.map(({ element }) => element)), svg);
+    return pulse.animate(frames, {
+      duration: Math.max(2600, length * 11),
+      iterations: Infinity,
+      iterationStart: index === 0 ? .58 : .18 + index % 4 * .13,
+    });
+  }
+
+  function clearPulses() {
+    visibleBands.disconnect();
+    for (const band of bands.values()) band.animation?.cancel();
+    bands.clear();
+    pulseLayer.replaceChildren();
+  }
+
+  function mountPulses(width) {
+    clearPulses();
+    if (reducedMotion.matches || typeof pulseLayer.animate !== 'function') return;
+    const length = center.getTotalLength();
+    const count = Math.max(1, Math.ceil(length / Math.min(560, Math.max(355, width * 1.25))));
+    for (let index = 0; index < count; index++) {
+      const start = index * length / count;
+      const end = (index + 1) * length / count;
+      const top = Math.max(0, center.getPointAtLength(start).y);
+      const height = center.getPointAtLength(end).y - top;
+      if (height < 18) continue;
+      const track = document.createElement('div');
+      track.className = 'mobile-arc-track';
+      track.style.top = top + 'px';
+      track.style.height = height + 'px';
+      const pulse = document.createElement('span');
+      pulse.className = 'mobile-arc-pulse';
+      track.append(pulse);
+      pulseLayer.append(track);
+      bands.set(track, { pulse, start, end, top, index, animation: null });
+      visibleBands.observe(track);
+    }
+  }
+
+  const heroCoordinates = [[404,-30], [357,128], [373,233], [325,339], [290,421], [238,474], [285,557], [315,605], [341,620], [403,725]];
+  const sectionCenters = [.93, .10, .91, .11, .93, .82, .14, .91, .10];
+  let previousSize = '';
 
   function measure() {
     const bounds = root.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    const points = sections.flatMap(({ section, anchors, bends }, index) => {
+    const sectionsOnPage = sections.map(({ section, route, bends }) => {
       const rect = section.getBoundingClientRect();
       const top = rect.top - bounds.top;
-      const anchorsOnPage = anchors.map(([x, y, spread]) => ({
-        x: x * bounds.width,
-        y: top + y * rect.height,
-        spread: spread * bounds.width,
-      }));
       for (const { element, index } of bends) {
-        const point = anchorsOnPage[index];
-        element.style.left = point.x + 'px';
-        element.style.top = point.y + 'px';
+        const [x, y] = route[index];
+        element.style.left = x * bounds.width + 'px';
+        element.style.top = top + y * rect.height + 'px';
       }
-      const point = anchorsOnPage[Math.min(1, anchorsOnPage.length - 1)];
-      sparks[index].setAttribute('cx', point.x + point.spread * .2);
-      sparks[index].setAttribute('cy', point.y);
-      return anchorsOnPage;
-    }).sort((a, b) => a.y - b.y);
+      return { top, height: rect.height };
+    });
+    const size = JSON.stringify([bounds.width, bounds.height, sectionsOnPage, reducedMotion.matches]);
+    if (size === previousSize) return;
+    previousSize = size;
 
+    const [hero, ...rest] = sectionsOnPage;
+    const heroScale = hero.height / 864;
+    const head = heroCoordinates.map(([x, y]) => ({ x: x * bounds.width / 374, y: hero.top + (y - 63) * heroScale }));
+    const tail = [
+      head.at(-1),
+      ...rest.map(({ top, height }, index) => ({
+        x: bounds.width * (sectionCenters[index] ?? .82),
+        y: top + height * .49,
+      })),
+      { x: bounds.width * .3, y: bounds.height + 12 },
+    ];
+    const pair = (x, y) => Math.round(x) + ' ' + Math.round(y);
     svg.setAttribute('viewBox', '0 0 ' + bounds.width + ' ' + bounds.height);
-    for (const { band, path } of strands) {
-      const xAt = index => points[index].x + points[index].spread * (band + Math.sin(index * 1.28) * .027);
-      let commands = 'M ' + Math.round(xAt(0)) + ' ' + Math.round(points[0].y);
-      for (let index = 0; index < points.length - 1; index++) {
-        commands += ' C ' + fiberCurve(points, index, xAt).slice(2).map(Math.round).join(' ');
+
+    for (const { offset, path } of strands) {
+      const command = point => pair(point.x + offset, point.y);
+      let commands = 'M ' + command(head[0]);
+      for (let index = 1; index < head.length; index += 3) {
+        commands += ' C ' + head.slice(index, index + 3).map(command).join(' ');
+      }
+      for (let index = 0; index < tail.length - 1; index++) {
+        const next = tail[index+1];
+        const bend = (next.y - tail[index].y) * .44;
+        commands += ' C '
+          + pair(tail[index].x + offset, tail[index].y + bend) + ' '
+          + pair(next.x + offset, next.y - bend) + ' ' + command(next);
       }
       path.setAttribute('d', commands);
     }
+    mountPulses(bounds.width);
   }
 
   const observer = new ResizeObserver(measure);
   observer.observe(root);
+  reducedMotion.addEventListener('change', measure);
   measure();
   return () => {
     observer.disconnect();
+    reducedMotion.removeEventListener('change', measure);
+    clearPulses();
     layer.replaceChildren();
   };
 }
@@ -170,7 +256,7 @@ function FR({entrance:s}){const n=K.useRef(null),r=K.useRef(null);return K.useEf
   let stop;
   function updateMode() {
     stop?.();
-    stop = mobile.matches ? mountMobileStaticFlow(r.current) : mountDesktopFlow(n.current, r.current);
+    stop = mobile.matches ? mountMobileArc(r.current) : mountDesktopFlow(n.current, r.current);
   }
   mobile.addEventListener('change', updateMode);
   updateMode();
@@ -372,7 +458,18 @@ function FR({entrance:s}){const n=K.useRef(null),r=K.useRef(null);return K.useEf
   main { --glass-fill: rgba(10, 13, 10, .74); }
   .site-header, .site-header nav, main .glass, .banner-shape, .final-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.mobile-static-flow { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mobile-thin-arc, .mobile-arc-pulses { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mobile-arc-track { position: absolute; left: 0; width: 100%; }
+.mobile-arc-pulse {
+  position: absolute;
+  top: -6px;
+  left: -19px;
+  width: 29px;
+  height: 12px;
+  opacity: 0;
+  transform-origin: 19px 6px;
+  background: radial-gradient(ellipse at 66% 50%, #efffd5 0 10%, #cfff70e0 18%, #b8f45572 34%, #b4ef3100 68%);
+}
 @media (max-width: 699px), (pointer: coarse) and (max-height: 540px) {
   .light-flow { display: none; }
 }
