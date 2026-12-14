@@ -591,19 +591,17 @@ function FR({entrance:s}){const n=K.useRef(null),r=K.useRef(null);return K.useEf
 .silk-light {
   --glint: 225, 255, 79;
   position: absolute;
-  width: 112px;
+  width: 44px;
   height: 44px;
-  left: -90px;
+  left: -22px;
   top: -22px;
-  transform-origin: 90px 22px;
   opacity: 0;
   background:
-    radial-gradient(circle at 90px 50%, #fff 0 1px, #fcffb9 1.5px, transparent 3px),
-    radial-gradient(ellipse 1px 13px at 90px 50%, #fff, transparent),
-    radial-gradient(ellipse 18px 1px at 89px 50%, #fffef2, transparent),
-    radial-gradient(ellipse 19px 18px at 90px 50%, rgba(var(--glint),.85), transparent 40%, transparent),
-    radial-gradient(ellipse 29px 16px at 84px 50%, rgba(var(--glint),.35), transparent),
-    radial-gradient(ellipse 45px 2px at 49px 50%, rgba(var(--glint),.6), transparent);
+    radial-gradient(circle, #fff 0 1px, #fcffb9 1.5px, transparent 3px),
+    radial-gradient(ellipse 1px 13px, #fff, transparent),
+    radial-gradient(ellipse 18px 1px, #fffef2, transparent),
+    radial-gradient(circle 8px, rgba(var(--glint),.85), transparent),
+    radial-gradient(circle 22px, rgba(var(--glint),.35), transparent);
 }
 .silk-cyan { --glint: 76, 225, 246; }
 @media (max-width: 699px), (pointer: coarse) and (max-height: 540px) {
