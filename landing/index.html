@@ -122,6 +122,8 @@ function mountMobileSilk(layer) {
   fitArtwork();
   const observer = new ResizeObserver(fitArtwork);
   observer.observe(root);
+  const viewport = layer.querySelector('.silk-star-viewport');
+  if (viewport) observer.observe(viewport);
   sections.forEach(section => observer.observe(section));
   return () => {
     observer.disconnect();
@@ -140,8 +142,6 @@ function mountSilkLights(layer) {
     [5386, 24], [6253, 279], [6462, 346], [7000, 112], [7575, 41], [7810, 330],
     [8670, 52], [8804, 165], [9150, 348],
   ];
-  const star = document.createElement('span');
-  star.className = 'silk-light';
   const threads = [
     [-1, 'lime'], [-.91, 'gold'], [-.68, 'mint'], [-.59, 'lime'],
     [-.2, 'gold'], [.17, 'cyan'], [.25, 'blue'], [.78, 'cyan'],
@@ -163,7 +163,10 @@ function mountSilkLights(layer) {
   const epoch = document.timeline.currentTime ?? 0;
   let width = 0;
   let edges = [];
-  let starMotion;
+  let starSpacing = 0;
+  const viewport = document.createElement('span');
+  viewport.className = 'silk-star-viewport';
+  layer.append(viewport);
   // These curves match the filaments baked into the existing WebP artwork.
   function hero(progress, offset = -1) {
     const angle = progress * Math.PI * 2;
@@ -228,14 +231,48 @@ function mountSilkLights(layer) {
     return animation;
   }
 
-  const spans = new Map();
-  for (let start = 0; start < length; start += stride) {
-    const marker = document.createElement('span');
-    marker.className = 'silk-glint-region';
-    layer.append(marker);
-    spans.set(marker, {start, visible: false, lights: []});
+  // Place centres one viewport apart in document coordinates. Lighting a new
+  // region during scrolling never changes the positions in an existing one.
+  function starFrames(top, spacing, duration) {
+    const count = Math.ceil(spacing / 10);
+    const pulses = Math.max(1, Math.round(duration / 3600));
+    return Array.from({length: count + 1}, (_, i) => {
+      const t = i / count;
+      const y = top + t * spacing;
+      const endIndex = edges.findIndex(edge => edge > y);
+      const band = endIndex < 0 ? edges.length - 2 : Math.max(0, endIndex - 1);
+      const part = (y - edges[band]) / Math.max(1, edges[band + 1] - edges[band]);
+      const row = boundaries[band] + part * (boundaries[band + 1] - boundaries[band]);
+      const [heroEndX, heroEndY] = hero(1);
+      let x;
+      if (row <= heroEndY) {
+        let lo = 0, hi = 1;
+        for (let j = 0; j < 12; j++) {
+          const mid = (lo + hi) / 2;
+          if (hero(mid)[1] < row) lo = mid;
+          else hi = mid;
+        }
+        x = hero((lo + hi) / 2)[0];
+      } else if (row < 760) {
+        x = heroEndX + (filament(760, -.2)[0] - heroEndX) * (row - heroEndY) / (760 - heroEndY);
+      } else {
+        x = filament(row, -.2)[0];
+      }
+      return {
+        transform: `translate3d(${(x * width / 374).toFixed(2)}px,${y.toFixed(2)}px,0)`,
+        opacity: .80 + .20 * Math.cos(2 * Math.PI * pulses * t),
+      };
+    });
   }
-  layer.append(star);
+
+  const spans = new Map();
+  function addSpan(start, isStar) {
+    const marker = document.createElement('span');
+    marker.className = isStar ? 'silk-star-region' : 'silk-glint-region';
+    layer.append(marker);
+    spans.set(marker, {start, isStar, visible: false, lights: []});
+    visibility.observe(marker);
+  }
   const enabled = () => width > 0 && !reduced.matches && !document.hidden;
 
   function clearSpan(span) {
@@ -252,39 +289,44 @@ function mountSilkLights(layer) {
       return;
     }
     if (span.lights.length) return;
+    if (span.isStar) {
+      const element = document.createElement('span');
+      element.className = 'silk-light';
+      layer.append(element);
+      const duration = starSpacing * 31;
+      const keyframes = span.keyframes ??= starFrames(span.start, starSpacing, duration);
+      const animation = play(element, keyframes, duration, .23);
+      span.lights.push({element, animation});
+      return;
+    }
     span.lights = threads.map(([offset, color], index) => {
       const element = document.createElement('span');
       element.className = `silk-glint silk-glint--${color}`;
-      layer.insertBefore(element, star);
+      layer.append(element);
       const animation = play(element, frames(span.start, stride, offset, true), 26800, (.22 + index * .31) % 1);
       return { element, animation };
     });
   }
 
   function refresh() {
-    if (enabled()) {
-      if (!starMotion) starMotion = play(star, frames(0, length, -1, false), length * 38, 175 / length);
-    } else {
-      starMotion?.cancel();
-      starMotion = null;
-    }
-    star.hidden = !enabled();
     spans.forEach(updateSpan);
   }
 
   const visibility = new IntersectionObserver(entries => {
     for (const entry of entries) {
       const span = spans.get(entry.target);
+      if (!span) continue;
       span.visible = entry.isIntersecting;
       updateSpan(span);
     }
   }, { rootMargin: '320px 0px' });
-  spans.forEach((_, marker) => visibility.observe(marker));
+  for (let start = 0; start < length; start += stride) addSpan(start, false);
   reduced.addEventListener('change', refresh);
   document.addEventListener('visibilitychange', refresh);
   return {
     fit(nextWidth, nextEdges) {
-      if (width === nextWidth && edges.every((edge, i) => edge === nextEdges[i])) return;
+      const nextSpacing = Math.max(1, viewport.offsetHeight || window.innerHeight);
+      if (starSpacing === nextSpacing && width === nextWidth && edges.every((edge, i) => edge === nextEdges[i])) return;
       width = nextWidth;
       edges = nextEdges;
       filaments.setAttribute('viewBox', `0 0 ${width} ${edges.at(-1)}`);
@@ -296,10 +338,22 @@ function mountSilkLights(layer) {
         });
         paths[lane].setAttribute('d', commands.join(' '));
       });
-      starMotion?.cancel();
-      starMotion = null;
+      starSpacing = nextSpacing;
+      for (const [marker, span] of spans) {
+        if (!span.isStar) continue;
+        visibility.unobserve(marker);
+        clearSpan(span);
+        marker.remove();
+        spans.delete(marker);
+      }
+      for (let top = 0; top < edges.at(-1); top += starSpacing) addSpan(top, true);
       for (const [marker, span] of spans) {
         clearSpan(span);
+        if (span.isStar) {
+          marker.style.top = span.start + 'px';
+          marker.style.height = starSpacing + 'px';
+          continue;
+        }
         const [, top] = position([0, span.start]);
         const [, bottom] = position([0, Math.min(length, span.start + stride)]);
         marker.style.top = top + 'px';
@@ -312,7 +366,6 @@ function mountSilkLights(layer) {
       reduced.removeEventListener('change', refresh);
       document.removeEventListener('visibilitychange', refresh);
       spans.forEach(clearSpan);
-      starMotion?.cancel();
     },
   };
 }
@@ -616,7 +669,8 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
   pointer-events: none;
 }
 .silk-band { display: block; width: 100%; height: 100%; object-fit: fill; max-height: none; }
-.silk-glint-region { position: absolute; left: 0; width: 100%; pointer-events: none; }
+.silk-star-viewport { position: absolute; top: 0; width: 1px; height: 100vh; height: 100lvh; visibility: hidden; pointer-events: none; }
+.silk-star-region, .silk-glint-region { position: absolute; left: 0; width: 100%; pointer-events: none; }
 .silk-filaments { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .silk-filaments path { stroke: var(--glint-core); stroke-width: .8px; stroke-opacity: .19; }
 .silk-glint {
@@ -638,17 +692,17 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
 .silk-glint--blue { --glint-core: #c3e6ff; --glint-glow: #3c9dffc0; }
 .silk-light {
   position: absolute;
-  left: -12px;
-  top: -12px;
-  width: 24px;
-  height: 24px;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
   opacity: 1;
   pointer-events: none;
   background:
-    radial-gradient(circle, #fffde1 0 1px, transparent 2.5px),
-    radial-gradient(ellipse 1px 6px, #f5ffc9, transparent),
-    radial-gradient(ellipse 6px 1px, #f5ffc9, transparent),
-    radial-gradient(circle, #d9ff4f95, transparent 70%);
+    radial-gradient(circle, #fffef2 0 1.3px, #f6ffcb 1.6px, transparent 3px),
+    radial-gradient(ellipse 1.2px 7px, #f5ffc9, transparent),
+    radial-gradient(ellipse 7px 1.2px, #f5ffc9, transparent),
+    radial-gradient(circle, #d9ff4fb5, transparent 72%);
 }
 @media (max-width: 699px), (pointer: coarse) and (max-height: 540px) {
   main .glass {
