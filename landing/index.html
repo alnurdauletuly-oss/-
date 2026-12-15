@@ -148,17 +148,20 @@ function mountMobileSilk(layer) {
   }
 
   // A light moves along its own path inside a track that sways with the silk.
-  function addLight(curve, phase, duration, cyan = false) {
+  const star = document.createElement('span');
+  star.className = 'silk-light';
+  const tracks = new Map();
+  let activeTrack;
+
+  function addLight(curve, phase, duration) {
     const track = document.createElement('div');
     track.className = 'silk-track';
-    const light = document.createElement('span');
-    light.className = cyan ? 'silk-light silk-cyan' : 'silk-light';
-    track.append(light);
     layer.append(track);
-    motion.set(track, { light, curve, phase, duration });
+    const item = { curve, phase, duration, visibleRatio: 0 };
+    motion.set(track, item);
+    tracks.set(track, item);
   }
   addLight(t => hero(-1, t), .235, 8000);
-  addLight(t => hero(.78, t), .69, 8000, true);
   for (const [y] of knots.slice(1)) {
     addLight(t => edge(y + 8 + (t - .5) * 164), .5, 5400 + y % 5 * 460);
   }
@@ -239,7 +242,7 @@ function mountMobileSilk(layer) {
   const epoch = document.timeline?.currentTime ?? 0;
   function swayFrames({ top, height }) {
     const width = 374 * scale;
-    const amplitude = Math.min(4 * scale, 5);
+    const amplitude = Math.min(2 * scale, 3);
     const zoom = 1 + 2 * amplitude / width;
     const phase = y => {
       const b = bands.find(band => y < band.top + band.height) ?? bands.at(-1);
@@ -263,7 +266,7 @@ function mountMobileSilk(layer) {
     item.animation = null;
   }
   function update(item, element) {
-    if (!item.visible || !item.height || document.hidden || reduced.matches || !element.animate) {
+    if ((!item.strip && element !== activeTrack) || !item.visible || !item.height || document.hidden || reduced.matches || !element.animate) {
       stop(item);
       return;
     }
@@ -280,12 +283,12 @@ function mountMobileSilk(layer) {
       item.flow = item.current.animate([
         { transform: `translateY(-${repeat}px)`, opacity: 1 },
         { transform: 'translateY(0px)', opacity: 1 },
-      ], { duration: 6000, iterations: Infinity });
+      ], { duration: 10000, iterations: Infinity });
       item.flow.startTime = epoch;
       return;
     }
     const pulses = item.pulses ??= Array.from({ length: 41 }, (_, i) => frame(item, i / 40));
-    item.animation = item.light.animate(pulses, {
+    item.animation = star.animate(pulses, {
       duration: item.duration, iterations: Infinity, iterationStart: item.phase,
     });
   }
@@ -328,13 +331,12 @@ function mountMobileSilk(layer) {
       b.ready = false;
       if (b.nearby) layoutCurrent(b);
     });
-    motion.forEach((item, track) => {
-      if (!item.light) return;
+    tracks.forEach((item, track) => {
       item.top = position(item.curve(0))[1] - 18;
       item.height = position(item.curve(1))[1] + 18 - item.top;
       track.style.top = item.top + 'px';
       track.style.height = item.height + 'px';
-      Object.assign(item.light.style, frame(item, item.phase));
+      if (track === activeTrack) Object.assign(star.style, frame(item, item.phase));
     });
     refresh();
   }
@@ -359,12 +361,37 @@ function mountMobileSilk(layer) {
       update(item, entry.target);
     }
   }, { rootMargin: '120px 0px' });
-  motion.forEach((item, element) => visibility.observe(element));
+  bands.forEach(({ strip }) => visibility.observe(strip));
+  // Keep one star on the most visible track. Prefer the current track on ties.
+  const starVisibility = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const item = tracks.get(entry.target);
+      item.visibleRatio = entry.intersectionRatio;
+      item.visible = item.visibleRatio > 0;
+    }
+    let next = tracks.get(activeTrack)?.visible ? activeTrack : null;
+    for (const [track, item] of tracks) {
+      if (item.visibleRatio > (tracks.get(next)?.visibleRatio ?? 0)) next = track;
+    }
+    if (next === activeTrack) return;
+    if (activeTrack) stop(tracks.get(activeTrack));
+    activeTrack = next;
+    if (next) {
+      const item = tracks.get(next);
+      next.append(star);
+      Object.assign(star.style, frame(item, item.phase));
+      update(item, next);
+    } else {
+      star.remove();
+    }
+  }, { threshold: [0, .01, .5, .99] });
+  tracks.forEach((item, track) => starVisibility.observe(track));
   reduced.addEventListener('change', refresh);
   document.addEventListener('visibilitychange', refresh);
   return () => {
     prepare.disconnect();
     visibility.disconnect();
+    starVisibility.disconnect();
     resize.disconnect();
     reduced.removeEventListener('change', refresh);
     document.removeEventListener('visibilitychange', refresh);
@@ -372,8 +399,6 @@ function mountMobileSilk(layer) {
     layer.replaceChildren();
   };
 }
-
-
 
 function mountDesktopFlow(a,u){const o=a.getContext("2d",{alpha:!0});if(!o)return;const f=[...document.querySelectorAll("[data-flow-node]")].map(L=>{const P=(L.dataset.flowGlow??"").split(" ").filter(Boolean).map(O=>{const V=document.createElement("span");return V.className="flow-bend",{index:Number(O),element:V}});return{section:L,bends:P}});u.replaceChildren(...f.flatMap(({bends:L})=>L.map(({element:P})=>P)));const h=V0.map(KR),m=matchMedia("(prefers-reduced-motion: reduce)");let g=[],p=0,y=0,_,b,E=0,T=-1/0;function C(){!E&&!document.hidden&&(E=requestAnimationFrame(D))}function M(){if(p=a.clientWidth,y=a.clientHeight,!p||!y)return;const L=Math.min(devicePixelRatio||1,p<700?1:1.5);a.width=Math.round(p*L),a.height=Math.round(y*L),o.setTransform(L,0,0,L,0,0),o.lineCap="round",o.globalCompositeOperation="lighter",_=o.createLinearGradient(0,0,p,y*.32),_.addColorStop(0,"#58862112"),_.addColorStop(.19,"#a3e63575"),_.addColorStop(.47,"#c4ff33ec"),_.addColorStop(.6,"#dcff8f"),_.addColorStop(.76,"#a3e635aa"),_.addColorStop(.91,"#a4e88b72"),_.addColorStop(1,"#61a3c60e"),b=o.createLinearGradient(0,y,p,0),b.addColorStop(0,"#38bdf82a"),b.addColorStop(.21,"#38bdf8a0"),b.addColorStop(.52,"#67e8f9"),b.addColorStop(.78,"#38bdf8d4"),b.addColorStop(1,"#38bdf840");const P=[];g=f.flatMap(({section:O,bends:V})=>{const X=O.getBoundingClientRect(),et=(p<700&&O.dataset.flowMobile||O.dataset.flowNode).split(";").map($=>{const[vt,ot,st]=$.split("/").map(Number);return{x:p*vt,y:X.top+window.scrollY+X.height*ot,spread:p*st}});for(const{element:$,index:vt}of V)P.push({element:$,point:et[vt]});return et}).sort((O,V)=>O.y-V.y);for(const{element:O,point:V}of P)O.style.left=`${V.x}px`,O.style.top=`${V.y}px`;T=-1/0,C()}function D(L){if(E=0,!_||g.length<2)return;const P=p<700,O=m.matches,V=window.scrollY,X=g.length-1;if(V>g[X].y+50){o.clearRect(0,0,p,y);return}if(O)T=L;else{C();const ft=P?33:16,Ct=L-T;if(Ct<ft)return;T=Number.isFinite(Ct)?L-Ct%ft:L}o.clearRect(0,0,p,y);const k=g.findIndex(ft=>ft.y>=V-220),et=k<0?Math.max(0,X-1):Math.max(0,k-1);let $=g.findIndex(ft=>ft.y>=V+y+220);$===-1&&($=X),$=Math.min(X,Math.max($,et+1));const vt=O?0:Math.sin(V*.0014)*(P?9:20),ot=O?0:Math.sin(V*.0012)*14,st=g.map((ft,Ct)=>({x:ft.x+vt*Math.cos(Ct*1.91+V*38e-5)+(O?0:Math.sin(L*Su*66e-5+Ct*.92)*(P?7:13)),y:ft.y-V+ot+(O?0:Math.cos(L*Su*52e-5+Ct*1.2)*4),spread:ft.spread})),Z=st.map((ft,Ct)=>Math.sin(Ct*1.28-(O?0:L*Su*29e-5))*.053);function W(ft,Ct){const w=st[ft];return w.x+w.spread*(Ct+Z[ft]*Math.sin(Ct*16))}function tt(ft,Ct){const w=Math.max(ft-1,0),F=Math.min(ft+2,X),rt=st[w],it=st[ft],mt=st[ft+1],_t=st[F],gt=W(ft,Ct),nt=W(ft+1,Ct);return[gt,it.y,gt+(nt-W(w,Ct))/5,it.y+(mt.y-rt.y)/5,nt-(W(F,Ct)-gt)/5,mt.y-(_t.y-it.y)/5,nt,mt.y]}function ct(ft){o.beginPath(),o.moveTo(W(et,ft),st[et].y);for(let Ct=et;Ct<$;Ct++){const[,,w,F,rt,it,mt,_t]=tt(Ct,ft);o.bezierCurveTo(w,F,rt,it,mt,_t)}}o.strokeStyle=_;for(const ft of P?PR:XR)ct(ft.offset),o.globalAlpha=ft.alpha,o.lineWidth=ft.width,o.stroke();o.strokeStyle=b;const j=P?3:Zx.length;for(let ft=0;ft<j;ft++)ct(Zx[ft]),o.globalAlpha=ft===1?.75:.34,o.lineWidth=ft===1?1.35:.85,o.stroke();function Tt(ft,Ct){for(let w=et;w<$;w++){if(ft<g[w].y||ft>g[w+1].y)continue;const F=g[w+1].y-g[w].y;if(F<1)continue;const rt=(ft-g[w].y)/F,[it,mt,_t,gt,nt,dt,wt,Xt]=tt(w,Ct),at=1-rt,Et=at**3,H=3*at*at*rt,ht=3*at*rt*rt,Bt=rt**3;return[Et*it+H*_t+ht*nt+Bt*wt,Et*mt+H*gt+ht*dt+Bt*Xt]}}if(!O){let ft=function(it,mt){const _t=P&&!mt?60:it.length;for(let gt=0;gt<_t;gt++){const nt=it[gt],dt=nt.phase*Ct+L*nt.velocity,wt=dt-Math.floor((dt-V+40)/Ct)*Ct;if(wt>V+y+40)continue;const Xt=Tt(wt,nt.band);if(!Xt)continue;const[at,Et]=Xt;if(at<-32||at>p+32)continue;const H=mt?9+nt.size*19:3+nt.size*5;o.globalAlpha=mt?.13+nt.size*.19:.42+nt.size*.41,o.drawImage(h[nt.light],at-H,Et-H,H*2,H*2),mt||(o.fillStyle=V0[nt.light],o.beginPath(),o.arc(at,Et,.45+nt.size*1.16,0,Math.PI*2),o.fill())}};const Ct=Math.max(1400,y*1.92);ft(ZR,!0),ft(QR,!1);const w=P?324:235,F=P?22:37,rt=L*Su*(P?.104:.145)%w;for(let it=Math.floor((V-rt)/w);it*w+rt<V+y+20;it++){const mt=it*w+rt,_t=Yf[(it%Yf.length+Yf.length)%Yf.length],gt=Tt(mt,_t),nt=Tt(mt-F,_t);if(!gt||!nt)continue;const dt=o.createLinearGradient(...nt,...gt);dt.addColorStop(0,"#a9f94100"),dt.addColorStop(.78,"#bcff57b0"),dt.addColorStop(1,"#f6ffe8"),o.strokeStyle=dt,o.globalAlpha=.87,o.lineWidth=P?1.3:2;const wt=Tt(mt-F/3,_t);o.beginPath(),o.moveTo(...nt),wt?o.quadraticCurveTo(...wt,...gt):o.lineTo(...gt),o.stroke();const Xt=o.createRadialGradient(...gt,0,...gt,P?6:10);Xt.addColorStop(0,"#f9fff0"),Xt.addColorStop(.24,"#c4ff33d8"),Xt.addColorStop(1,"#a3ef3b00"),o.fillStyle=Xt;const at=P?12:20;o.fillRect(gt[0]-at/2,gt[1]-at/2,at,at)}}o.globalAlpha=1}function N(){document.hidden?(cancelAnimationFrame(E),E=0):C()}window.addEventListener("scroll",C,{passive:!0});const R=new ResizeObserver(M);return R.observe(document.getElementById("root")),window.addEventListener("resize",M),document.addEventListener("visibilitychange",N),m.addEventListener("change",C),M(),()=>{window.removeEventListener("scroll",C),R.disconnect(),window.removeEventListener("resize",M),document.removeEventListener("visibilitychange",N),m.removeEventListener("change",C),cancelAnimationFrame(E),u.replaceChildren()}}
 
@@ -684,11 +709,8 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
 .silk-current {
   height: calc(100% + var(--period));
   opacity: 0;
-  background:
-    linear-gradient(calc(180deg - var(--slant)), transparent 17%, #dafe5355 25%, #fffeb8 32%, transparent 37%, #31471580 41%, transparent 49%),
-    linear-gradient(calc(180deg + var(--slant) * .65), transparent 34%, #c3ff5755 45%, #ceff7bdd 50%, transparent 54%),
-    linear-gradient(calc(180deg - var(--slant) * .75), transparent 52%, #e5fc4877 61%, #ffffba 67%, transparent 72%, #2d481577 77%, transparent 85%),
-    linear-gradient(180deg, transparent 81%, #a5ffff88 91%, transparent 99%);
+  background: linear-gradient(calc(180deg - var(--slant)),
+    transparent 20%, #dafe5344 35%, #fffeb8df 46%, #ceff7b40 53%, transparent 65%);
   background-size: 100% var(--period);
 }
 .silk-light {
@@ -706,7 +728,6 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
     radial-gradient(circle 8px, rgba(var(--glint),.85), transparent),
     radial-gradient(circle 22px, rgba(var(--glint),.35), transparent);
 }
-.silk-cyan { --glint: 76, 225, 246; }
 @media (max-width: 699px), (pointer: coarse) and (max-height: 540px) {
   .story-copy h2, .section-heading h2, .focus-story-header h2 {
     font-size: clamp(1.75rem, 7.7vw, 2rem);
