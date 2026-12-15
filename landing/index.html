@@ -115,22 +115,22 @@ function mountMobileSilk(layer) {
       strip.style.top = edges[i] + 'px';
       strip.style.height = (edges[i + 1] - edges[i]) + 'px';
     });
-    movingStar?.fit(bounds.width, edges);
+    silkLights?.fit(bounds.width, edges);
   }
 
-  const movingStar = mountSilkStar(layer);
+  const silkLights = mountSilkLights(layer);
   fitArtwork();
   const observer = new ResizeObserver(fitArtwork);
   observer.observe(root);
   sections.forEach(section => observer.observe(section));
   return () => {
     observer.disconnect();
-    movingStar?.disconnect();
+    silkLights?.disconnect();
     layer.replaceChildren();
   };
 }
 
-function mountSilkStar(layer) {
+function mountSilkLights(layer) {
   if (!('IntersectionObserver' in window) || !Element.prototype.animate) return;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const boundaries = [0, 928, 1254, 1673, 2524, 3341, 4107, 4327, 5419, 6262, 7580, 8694, 9185];
@@ -142,21 +142,31 @@ function mountSilkStar(layer) {
   ];
   const star = document.createElement('span');
   star.className = 'silk-light';
+  const threads = [
+    [-1, 'lime'], [-.91, 'gold'], [-.68, 'mint'], [-.59, 'lime'],
+    [-.2, 'gold'], [.17, 'cyan'], [.25, 'blue'], [.78, 'cyan'],
+  ].map(([offset, color], index) => {
+    const element = document.createElement('span');
+    element.className = `silk-glint silk-glint--${color}`;
+    layer.append(element);
+    return { element, offset, phase: (.22 + index * .31) % 1 };
+  });
   let width = 0;
   let edges = [];
   let current;
-  let animation;
+  let animations = [];
+  let glintTimer;
 
   // These curves match the filaments baked into the existing WebP artwork.
-  function hero(progress) {
+  function hero(progress, offset = -1) {
     const angle = progress * Math.PI * 2;
     return [
-      388 - 265 * progress + 45 * Math.sin(angle - .56) - (43 + 47 * Math.cos(angle + .85)),
-      28 + 645 * progress - 49 * Math.sin(7 * progress),
+      388 - 265 * progress + 45 * Math.sin(angle - .56) + offset * (43 + 47 * Math.cos(angle + .85)),
+      28 + 645 * progress + offset * 49 * Math.sin(7 * progress),
     ];
   }
 
-  function filament(y) {
+  function filament(y, offset = -1) {
     let index = 0;
     while (index < knots.length - 2 && knots[index + 1][0] < y) index++;
     const [from, x] = knots[index];
@@ -164,7 +174,11 @@ function mountSilkStar(layer) {
     const progress = Math.min(1, Math.max(0, (y - from) / (to - from)));
     const center = x + (next - x) * (.5 - .5 * Math.cos(Math.PI * progress));
     const phase = (y - 610) * .0091;
-    return [center - 35 - 26 * Math.cos(phase) - 16 * Math.sin(.52 * phase) + 21 * Math.sin(.8 * phase - 1.36), y];
+    return [
+      center + offset * (35 + 26 * Math.cos(phase) + 16 * Math.sin(.52 * phase))
+        + 21 * Math.sin(.8 * phase + offset * 1.36),
+      y,
+    ];
   }
 
   function position([x, y]) {
@@ -175,33 +189,56 @@ function mountSilkStar(layer) {
   }
 
   const routes = new Map();
-  function addRoute(curve, duration, phase) {
+  function addRoute(curve, duration, glintDuration, phase) {
     const region = document.createElement('span');
     region.className = 'silk-star-route';
     layer.append(region);
-    routes.set(region, { curve, duration, phase, visible: 0 });
+    routes.set(region, { curve, duration, glintDuration, phase, visible: 0 });
   }
-  addRoute(hero, 26000, .25);
+  addRoute(hero, 26000, 16000, .25);
   for (const [y] of knots.slice(1)) {
+    const start = y - 95;
     const end = Math.min(y + 105, boundaries.at(-1) - 1);
-    addRoute(progress => filament(y - 95 + (end - y + 95) * progress), 10000, .5);
+    addRoute((progress, offset) => filament(start + (end - start) * progress, offset), 10000, 6800, .5);
   }
 
-  function animateStar(resumeAt) {
-    animation?.cancel();
-    animation = null;
+  function stopAnimations() {
+    clearTimeout(glintTimer);
+    animations.forEach(animation => animation.cancel());
+    animations = [];
+  }
+
+  function animateRoute(resumeAt = [], switching = false) {
+    stopAnimations();
     if (!current || !width || reduced.matches || document.hidden) return;
-    const { curve, duration, phase } = current;
-    const frames = Array.from({ length: 41 }, (_, index) => {
-      const progress = index / 40;
-      const [x, y] = position(curve(progress));
-      return {
-        transform: `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`,
-        opacity: Math.min(1, progress * 6, (1 - progress) * 6),
-      };
-    });
-    animation = star.animate(frames, { duration, iterations: Infinity, iterationStart: phase });
-    if (resumeAt != null) animation.currentTime = resumeAt;
+    const { curve, duration, glintDuration, phase } = current;
+
+    // Move only the small glows using compositor-friendly transforms and opacity.
+    function play(element, offset, period, startPhase, glint = false) {
+      const steps = glint ? 24 : 40;
+      const points = Array.from({ length: steps + 1 }, (_, index) => position(curve(index / steps, offset)));
+      const frames = points.map(([x, y], index) => {
+        const progress = index / steps;
+        let transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
+        if (glint) {
+          const [fromX, fromY] = points[Math.max(0, index - 1)];
+          const [toX, toY] = points[Math.min(steps, index + 1)];
+          transform += ` rotate(${Math.atan2(toY - fromY, toX - fromX).toFixed(3)}rad)`;
+        }
+        return { transform, opacity: Math.min(1, progress * 6, (1 - progress) * 6) };
+      });
+      const animation = element.animate(frames, { duration: period, iterations: Infinity, iterationStart: startPhase });
+      const time = resumeAt[animations.length];
+      if (time != null) animation.currentTime = time;
+      animations.push(animation);
+    }
+    play(star, -1, duration, phase);
+    function playGlints() {
+      for (const thread of threads) play(thread.element, thread.offset, glintDuration, thread.phase, true);
+    }
+    // A fast swipe can cross several routes before any glow is readable.
+    if (switching) glintTimer = setTimeout(playGlints, 240);
+    else playGlints();
   }
 
   const visibility = new IntersectionObserver(entries => {
@@ -213,19 +250,20 @@ function mountSilkStar(layer) {
       if (route.visible > (next?.visible ?? 0)) next = route;
     }
     if (next === current) return;
+    const switching = Boolean(current);
     current = next;
-    animateStar();
+    animateRoute([], switching);
   }, { threshold: [0, .1, .5, .9, 1] });
   routes.forEach((_, region) => visibility.observe(region));
   layer.append(star);
-  const refreshMotion = () => animateStar();
+  const refreshMotion = () => animateRoute();
   reduced.addEventListener('change', refreshMotion);
   document.addEventListener('visibilitychange', refreshMotion);
 
   return {
     fit(nextWidth, nextEdges) {
       if (width === nextWidth && edges.every((edge, index) => edge === nextEdges[index])) return;
-      const resumeAt = animation?.currentTime;
+      const resumeAt = animations.map(animation => animation.currentTime);
       width = nextWidth;
       edges = nextEdges;
       for (const [region, route] of routes) {
@@ -234,13 +272,13 @@ function mountSilkStar(layer) {
         region.style.top = first + 'px';
         region.style.height = (last - first) + 'px';
       }
-      animateStar(resumeAt);
+      animateRoute(resumeAt);
     },
     disconnect() {
       visibility.disconnect();
       reduced.removeEventListener('change', refreshMotion);
       document.removeEventListener('visibilitychange', refreshMotion);
-      animation?.cancel();
+      stopAnimations();
     },
   };
 }
@@ -545,6 +583,23 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
 }
 .silk-band { display: block; width: 100%; height: 100%; object-fit: fill; max-height: none; }
 .silk-star-route { position: absolute; left: 0; width: 100%; pointer-events: none; }
+.silk-glint {
+  position: absolute;
+  left: -20px;
+  top: -6px;
+  width: 40px;
+  height: 12px;
+  opacity: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 19px 1px, var(--glint-core), transparent),
+    radial-gradient(ellipse 20px 5px, var(--glint-glow), transparent);
+}
+.silk-glint--lime { --glint-core: #f4ffd2; --glint-glow: #b5ff49c0; }
+.silk-glint--gold { --glint-core: #fff9bc; --glint-glow: #edfa62a0; }
+.silk-glint--mint { --glint-core: #d1ffe9; --glint-glow: #67f8a9a0; }
+.silk-glint--cyan { --glint-core: #c9ffff; --glint-glow: #55f6ffc0; }
+.silk-glint--blue { --glint-core: #c3e6ff; --glint-glow: #3c9dffc0; }
 .silk-light {
   position: absolute;
   left: -12px;
