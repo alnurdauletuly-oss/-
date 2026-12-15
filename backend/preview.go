@@ -113,5 +113,5 @@ func previewAsset(name string) bool {
 		return false
 	}
 	return dir == "audio/" && path.Ext(file) == ".mp3" ||
-		(dir == "audio/art/" || dir == "audio/scenes/") && path.Ext(file) == ".webp"
+		(dir == "audio/art/" || dir == "audio/scenes/" || dir == "landing/silk-31/") && path.Ext(file) == ".webp"
 }

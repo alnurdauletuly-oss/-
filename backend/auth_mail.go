@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -104,6 +106,18 @@ func authMailSender(secureCookies bool) (sendAuthMail, error) {
 	username := os.Getenv("JOSPAT_SMTP_USER")
 	password := os.Getenv("JOSPAT_SMTP_PASSWORD")
 	mode := strings.TrimSpace(os.Getenv("JOSPAT_SMTP_TLS"))
+	apiKey := strings.TrimSpace(os.Getenv("JOSPAT_RESEND_API_KEY"))
+	apiFrom := strings.TrimSpace(os.Getenv("JOSPAT_RESEND_FROM"))
+	if apiKey != "" || apiFrom != "" {
+		if apiKey == "" || !validEmail(apiFrom) || addr != "" || from != "" || username != "" || password != "" || mode != "" {
+			return nil, errors.New("configure JOSPAT_RESEND_API_KEY and JOSPAT_RESEND_FROM without JOSPAT_SMTP settings")
+		}
+		client := &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+		mailer := resendAuthMailer{client: client, endpoint: "https://api.resend.com/emails", key: apiKey, from: apiFrom}
+		return mailer.send, nil
+	}
 	if !secureCookies && addr == "" && from == "" && username == "" && password == "" && mode == "" {
 		log.Print("local development: auth codes will be printed in the server console")
 		return func(_ context.Context, message authMessage) error {
@@ -117,10 +131,50 @@ func authMailSender(secureCookies bool) (sendAuthMail, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil || host == "" || port == "" || !validEmail(from) ||
 		username == "" || password == "" || (mode != "" && mode != "starttls" && mode != "implicit") {
-		return nil, errors.New("configure JOSPAT_SMTP_ADDR, JOSPAT_SMTP_FROM, JOSPAT_SMTP_USER and JOSPAT_SMTP_PASSWORD (JOSPAT_SMTP_TLS: starttls or implicit)")
+		return nil, errors.New("configure Resend HTTPS or JOSPAT_SMTP_ADDR, JOSPAT_SMTP_FROM, JOSPAT_SMTP_USER and JOSPAT_SMTP_PASSWORD (JOSPAT_SMTP_TLS: starttls or implicit)")
 	}
 	sender := smtpAuthMailer{addr: addr, host: host, from: from, username: username, password: password, implicitTLS: mode == "implicit"}
 	return sender.send, nil
+}
+
+type resendAuthMailer struct {
+	client              *http.Client
+	endpoint, key, from string
+}
+
+func (m resendAuthMailer) send(ctx context.Context, message authMessage) error {
+	subject, body := authMailContent(message)
+	data, err := json.Marshal(struct {
+		From    string   `json:"from"`
+		To      []string `json:"to"`
+		Subject string   `json:"subject"`
+		Text    string   `json:"text"`
+	}{m.from, []string{message.email}, subject, body})
+	if err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, m.endpoint, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+m.key)
+	response, err := m.client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return resendMailStatus(response.StatusCode)
+	}
+	return nil
+}
+
+type resendMailStatus int
+
+func (status resendMailStatus) Error() string {
+	return fmt.Sprintf("Resend returned HTTP %d", status)
 }
 
 func (m smtpAuthMailer) send(ctx context.Context, message authMessage) error {
@@ -180,8 +234,7 @@ func (m smtpAuthMailer) send(ctx context.Context, message authMessage) error {
 	return nil
 }
 
-func writeAuthMessage(w io.Writer, from string, message authMessage) error {
-	var subject, body string
+func authMailContent(message authMessage) (subject, body string) {
 	switch message.purpose {
 	case "verify":
 		subject = "JOSPAT — подтверждение email"
@@ -193,6 +246,11 @@ func writeAuthMessage(w io.Writer, from string, message authMessage) error {
 		subject = "JOSPAT — пароль изменён"
 		body = "Пароль вашей учётной записи JOSPAT изменён. Если вы не делали этого, запросите восстановление пароля.\r\n"
 	}
+	return subject, body
+}
+
+func writeAuthMessage(w io.Writer, from string, message authMessage) error {
+	subject, body := authMailContent(message)
 	if _, err := fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
 		(&mail.Address{Address: from}).String(), (&mail.Address{Address: message.email}).String(),
 		time.Now().UTC().Format(time.RFC1123Z), mime.QEncoding.Encode("UTF-8", subject)); err != nil {

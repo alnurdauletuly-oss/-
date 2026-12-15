@@ -133,15 +133,19 @@ try {
   emulateGoogle = true;
   await send('Page.navigate', {url:origin + '/landing/?utm_source=tg'});
   await waitFor(() => evaluate(`(() => {
-    const workspaceLink = Array.from(document.querySelectorAll('#root a[href]'))
-      .find(link => link.href === location.origin + '/#home');
+    const workspaceLink = Array.from(document.querySelectorAll('#root a[href]')).find(link => {
+      const target = new URL(link.href);
+      return target.origin === location.origin && target.pathname === '/' && target.hash === '#home' &&
+        target.searchParams.get('entry') === 'landing';
+    });
     if (!workspaceLink) return false;
     workspaceLink.click();
     return true;
   })()`), 'same-origin workspace link on the landing page');
-  await waitFor(() => evaluate("location.hash==='#home' && !!document.querySelector('[data-workspace-google]')"), 'Google button in the workspace login form');
+  await waitFor(() => evaluate("location.hash==='#home' && document.querySelector('[data-workspace-google]')?.textContent==='Зарегистрироваться через Google'"), 'Google registration after opening the workspace from the landing page');
+  await evaluate("document.querySelector('[data-workspace-auth-mode=login]').click()");
+  assert.equal(await evaluate("document.querySelector('[data-workspace-google]')?.textContent"), 'Войти через Google');
   await evaluate("document.querySelector('[data-workspace-auth-mode=register]').click()");
-  assert.equal(await evaluate("!!document.querySelector('[data-workspace-google]')"), true);
   await evaluate("document.querySelector('[data-workspace-google]').click()");
   await waitFor(() => evaluate("location.search==='' && document.querySelector('[data-workspace-auth] [role=status]')?.textContent==='Вход через Google отменён.'"), 'return to workspace after cancelling Google login');
   emulateGoogle = false;
