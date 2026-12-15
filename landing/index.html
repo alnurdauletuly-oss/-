@@ -81,25 +81,16 @@ function fiberCurve(points, index, xAt) {
 
 function mountMobileSilk(layer) {
   const root = layer.parentElement;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  // Each texture contains only the light field. Its endpoints are registered to
-  // the section boundaries in the original 374 × 9185 design, including the
-  // expandable scroll track. The DOM stays live and can reflow independently.
-  const sections = [
-    ['#top', 0], ['#how', 928], ['.focus-story-track', 1254],
-    ['#features', 1673], ['#goals', 2524], ['#calendar', 3341],
-    ['.banner-section', 4107], ['#details', 4327], ['#interactive-demo', 5419],
-    ['#cases', 6262], ['#pricing', 7580], ['.final-section', 8694],
+  const selectors = [
+    '#top', '#how', '.focus-story-track', '#features', '#goals', '#calendar',
+    '.banner-section', '#details', '#interactive-demo', '#cases', '#pricing', '.final-section',
   ];
-  // A partial render must never prevent the rest of the landing from mounting.
-  if (sections.some(([selector]) => !root.querySelector(selector))) return () => {};
-  const end = 9185;
+  const sections = selectors.map(selector => root.querySelector(selector));
+  if (sections.some(section => !section)) return () => {};
+
   const base = location.pathname.endsWith('/landing') ? './landing/' : './';
   const texture = i => base + 'silk-31/silk-' + i + '.webp';
-  const canFlow = CSS.supports('mask-image', 'url("")') || CSS.supports('-webkit-mask-image', 'url("")');
-  const motion = new Map();
-  const bands = sections.map(([selector, start], i) => {
-    const node = root.querySelector(selector);
+  const strips = sections.map((section, i) => {
     const strip = document.createElement('div');
     strip.className = 'silk-strip';
     const image = new Image();
@@ -112,290 +103,26 @@ function mountMobileSilk(layer) {
     image.src = texture(i);
     strip.append(image);
     layer.append(strip);
-    const band = { node, strip, start, finish: sections[i + 1]?.[1] ?? end };
-    motion.set(strip, band);
-    return band;
+    return strip;
   });
 
-  // Follow the very same filaments used to draw the still background.
-  function hero(u, t) {
-    const a = t * Math.PI * 2;
-    return [
-      388 - 265 * t + 45 * Math.sin(a - .56) + u * (43 + 47 * Math.cos(a + .85)),
-      28 + 645 * t + u * 49 * Math.sin(7 * t),
-    ];
-  }
-  const knots = [
-    [730,65], [908,36], [1260,345], [1644,279], [1995,38], [2499,117],
-    [2857,359], [3316,255], [3685,43], [4108,104], [4326,267], [4630,344],
-    [5386,24], [6253,279], [6462,346], [7000,112], [7575,41], [7810,330],
-    [8670,52], [8804,165], [9150,348],
-  ];
-  function edge(y, u = -1) {
-    let i = 0;
-    while (i < knots.length - 2 && knots[i + 1][0] < y) i++;
-    const [from, x] = knots[i], [to, next] = knots[i + 1];
-    const t = Math.min(1, Math.max(0, (y - from) / (to - from)));
-    const center = x + (next - x) * (.5 - .5 * Math.cos(Math.PI * t));
-    const f = (y - 610) * .0091;
-    return [center + u * (35 + 26 * Math.cos(f) + 16 * Math.sin(.52 * f)) + 21 * Math.sin(f * .8 + u * 1.36), y];
-  }
-
-  let scale = 1;
-  function position([x,y]) {
-    const b = bands.find(band => y < band.finish) || bands[bands.length - 1];
-    return [x * scale, b.top + (y - b.start) * b.scale];
-  }
-
-  // A light moves along its own path inside a track that sways with the silk.
-  const star = document.createElement('span');
-  star.className = 'silk-light';
-  const tracks = new Map();
-  let activeTrack;
-
-  function addLight(curve, phase, duration) {
-    const track = document.createElement('div');
-    track.className = 'silk-track';
-    layer.append(track);
-    const item = { curve, phase, duration, visibleRatio: 0 };
-    motion.set(track, item);
-    tracks.set(track, item);
-  }
-  addLight(t => hero(-1, t), .235, 8000);
-  for (const [y] of knots.slice(1)) {
-    addLight(t => edge(y + 8 + (t - .5) * 164), .5, 5400 + y % 5 * 460);
-  }
-
-  let shadeZones = [];
-  const repeat = 360;
-  // Trace the original filaments once. A repeating strip travels down through
-  // this stationary stencil, so the moving highlights follow even tight bends.
-  function filamentPaths({ start, finish }) {
-    const lines = [];
-    function trace(curve, steps, width, opacity) {
-      const points = Array.from({ length: steps + 1 }, (_, i) => {
-        const [x, y] = curve(i / steps);
-        return x.toFixed(1) + ',' + (y - start).toFixed(1);
-      });
-      lines.push(`<polyline points="${points.join(' ')}" stroke-width="${width}" opacity="${opacity}"/>`);
-    }
-    const low = Math.max(704, start);
-    for (const [u, width, alpha] of [
-      [-1, 1.7, .95], [-.91, 1, .67], [-.68, .8, .52], [-.59, 1.35, .91],
-      [-.2, .9, .5], [.17, .8, .58], [.25, 1.4, .85], [.78, 1, .55],
-    ]) {
-      if (!start) trace(t => hero(u, t), 76, width, alpha);
-      trace(t => edge(low + t * (finish - low), u), Math.ceil((finish - low) / 10), width, alpha);
-    }
-    return lines.join('');
-  }
-  function layoutCurrent(b) {
-    if (!canFlow || !b.height || reduced.matches || b.ready) return;
-    if (!b.stencil) {
-      b.stencil = document.createElement('div');
-      b.stencil.className = 'silk-stencil';
-      b.current = document.createElement('div');
-      b.current.className = 'silk-current';
-      b.stencil.append(b.current);
-      b.strip.append(b.stencil);
-      b.paths = filamentPaths(b);
-    }
-    const h = b.finish - b.start;
-    const shade = shadeZones.filter(z => z.bottom > b.top && z.top < b.top + b.height)
-      .map(z => {
-        const x = z.left / scale, y = (z.top - b.top) / b.scale;
-        const width = (z.right - z.left) / scale, height = (z.bottom - z.top) / b.scale;
-        return `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="12" opacity="${1 - z.min}"/>`;
-      }).join('');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 374 ${h}" preserveAspectRatio="none">
-      <mask id="shade"><rect width="374" height="${h}" fill="white"/>
-        <g stroke="black" stroke-width="14" stroke-opacity=".36">${shade}</g>
-      </mask>
-      <g mask="url(#shade)" stroke="white" fill="none" stroke-linejoin="round">${b.paths}</g></svg>`;
-    const mask = 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")';
-    const style = b.stencil.style;
-    style.webkitMaskImage = style.maskImage = mask;
-    // Keep the same texture phase on both sides of every section boundary.
-    b.current.style.setProperty('--period', repeat + 'px');
-    b.current.style.setProperty('--slant', Math.atan(72 / (374 * scale)) + 'rad');
-    b.current.style.backgroundPositionY = -(b.top % repeat) + 'px';
-    b.ready = true;
-  }
-  function frame(item, t) {
-    const [x, y] = position(item.curve(t));
-    const [nx, ny] = position(item.curve(t + .001));
-    const angle = Math.atan2(ny - y, nx - x);
-    // Fade before passing behind text or glass, leaving the crests bright.
-    let strength = Math.min(1, t * 5, (1 - t) * 5);
-    for (const zone of shadeZones) {
-      const distance = Math.max(zone.left - x, x - zone.right, zone.top - y, y - zone.bottom);
-      if (distance < 12) strength = Math.min(strength, zone.min + Math.max(0, distance) / 12);
-    }
-    return {
-      transform: `translate3d(${x.toFixed(1)}px,${(y - item.top).toFixed(1)}px,0) rotate(${angle.toFixed(3)}rad)`,
-      opacity: strength,
-    };
-  }
-  // Adjacent bands sample the same wave at their shared edge. Interpolate
-  // the two horizontal offsets with a shear, keeping every row at its old Y.
-  // The small horizontal overscan keeps the edges covered even at full sway.
-  const epoch = document.timeline?.currentTime ?? 0;
-  function swayFrames({ top, height }) {
-    const width = 374 * scale;
-    const amplitude = Math.min(2 * scale, 3);
-    const zoom = 1 + 2 * amplitude / width;
-    const phase = y => {
-      const b = bands.find(band => y < band.top + band.height) ?? bands.at(-1);
-      return (b.start + (y - b.top) / b.scale) * .0011;
-    };
-    const from = phase(top), to = phase(top + height);
-    return Array.from({ length: 17 }, (_, i) => {
-      const t = i * Math.PI / 8;
-      const a = amplitude * Math.sin(t - from);
-      const b = amplitude * Math.sin(t - to);
-      const tilt = Math.atan((b - a) / height);
-      return { transform: `translateX(${(a + b) / 2}px) skewX(${tilt}rad) scaleX(${zoom})` };
-    });
-  }
-  function stop(item) {
-    item.flow?.cancel();
-    item.flow = null;
-    item.sway?.cancel();
-    item.sway = null;
-    item.animation?.cancel();
-    item.animation = null;
-  }
-  function update(item, element) {
-    if ((!item.strip && element !== activeTrack) || !item.visible || !item.height || document.hidden || reduced.matches || !element.animate) {
-      stop(item);
-      return;
-    }
-    if (item.sway) return;
-    // Keep the geometry when scrolling back. Only a resize invalidates it.
-    const frames = item.frames ??= swayFrames(item);
-    const timing = { duration: 10800, iterations: Infinity };
-    item.sway = element.animate(frames, timing);
-    // Bands entering the viewport must join the current wave, not restart it.
-    item.sway.startTime = epoch;
-    if (item.strip) {
-      layoutCurrent(item);
-      if (!item.current) return;
-      item.flow = item.current.animate([
-        { transform: `translateY(-${repeat}px)`, opacity: 1 },
-        { transform: 'translateY(0px)', opacity: 1 },
-      ], { duration: 10000, iterations: Infinity });
-      item.flow.startTime = epoch;
-      return;
-    }
-    const pulses = item.pulses ??= Array.from({ length: 41 }, (_, i) => frame(item, i / 40));
-    item.animation = star.animate(pulses, {
-      duration: item.duration, iterations: Infinity, iterationStart: item.phase,
-    });
-  }
-  function refresh() { motion.forEach(update); }
-
-  let lastSize = '';
-  function measure() {
+  // Match the original artwork to the section boundaries when the page reflows.
+  function fitArtwork() {
     const bounds = root.getBoundingClientRect();
-    if (!bounds.width || !bounds.height) return;
-    const edges = bands.map(({ node }, i) => i ? Math.round(node.getBoundingClientRect().top - bounds.top) : 0);
+    const edges = sections.map((section, i) => i ? Math.round(section.getBoundingClientRect().top - bounds.top) : 0);
     edges.push(Math.round(bounds.height));
-    const size = [bounds.width, ...edges].join(',');
-    if (lastSize === size) return;
-    lastSize = size;
-    scale = bounds.width / 374;
-    shadeZones = Array.from(root.querySelectorAll(
-      '.hero-description, .hero-install, main .glass, .section-heading, .story-copy, .final-card'
-    ), node => {
-      // Layout offsets ignore the temporary entrance transforms on cards.
-      let left = 0, top = 0;
-      for (let el = node; el && el !== root; el = el.offsetParent) {
-        left += el.offsetLeft;
-        top += el.offsetTop;
-      }
-      return {
-        left, right: left + node.offsetWidth, top, bottom: top + node.offsetHeight,
-        min: node.classList.contains('glass') ? .06 : .18,
-      };
+    strips.forEach((strip, i) => {
+      strip.style.top = edges[i] + 'px';
+      strip.style.height = (edges[i + 1] - edges[i]) + 'px';
     });
-    motion.forEach(item => {
-      stop(item);
-      item.frames = item.pulses = null;
-    });
-    bands.forEach((b, i) => {
-      b.top = edges[i];
-      b.height = edges[i + 1] - b.top;
-      b.scale = b.height / (b.finish - b.start);
-      b.strip.style.top = b.top + 'px';
-      b.strip.style.height = b.height + 'px';
-      b.ready = false;
-      if (b.nearby) layoutCurrent(b);
-    });
-    tracks.forEach((item, track) => {
-      item.top = position(item.curve(0))[1] - 18;
-      item.height = position(item.curve(1))[1] + 18 - item.top;
-      track.style.top = item.top + 'px';
-      track.style.height = item.height + 'px';
-      if (track === activeTrack) Object.assign(star.style, frame(item, item.phase));
-    });
-    refresh();
   }
-  measure();
-  const resize = new ResizeObserver(measure);
-  resize.observe(root);
-  bands.forEach(({ node }) => resize.observe(node));
-  // Prepare the next stencil before it scrolls into view. The image and its
-  // light mask share one moving parent to stay aligned on high-DPI phones.
-  const prepare = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      const band = motion.get(entry.target);
-      band.nearby = entry.isIntersecting;
-      if (band.nearby) layoutCurrent(band);
-    }
-  }, { rootMargin: '640px 0px' });
-  bands.forEach(({ strip }) => prepare.observe(strip));
-  const visibility = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      const item = motion.get(entry.target);
-      item.visible = entry.isIntersecting;
-      update(item, entry.target);
-    }
-  }, { rootMargin: '120px 0px' });
-  bands.forEach(({ strip }) => visibility.observe(strip));
-  // Keep one star on the most visible track. Prefer the current track on ties.
-  const starVisibility = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      const item = tracks.get(entry.target);
-      item.visibleRatio = entry.intersectionRatio;
-      item.visible = item.visibleRatio > 0;
-    }
-    let next = tracks.get(activeTrack)?.visible ? activeTrack : null;
-    for (const [track, item] of tracks) {
-      if (item.visibleRatio > (tracks.get(next)?.visibleRatio ?? 0)) next = track;
-    }
-    if (next === activeTrack) return;
-    if (activeTrack) stop(tracks.get(activeTrack));
-    activeTrack = next;
-    if (next) {
-      const item = tracks.get(next);
-      next.append(star);
-      Object.assign(star.style, frame(item, item.phase));
-      update(item, next);
-    } else {
-      star.remove();
-    }
-  }, { threshold: [0, .01, .5, .99] });
-  tracks.forEach((item, track) => starVisibility.observe(track));
-  reduced.addEventListener('change', refresh);
-  document.addEventListener('visibilitychange', refresh);
+
+  fitArtwork();
+  const observer = new ResizeObserver(fitArtwork);
+  observer.observe(root);
+  sections.forEach(section => observer.observe(section));
   return () => {
-    prepare.disconnect();
-    visibility.disconnect();
-    starVisibility.disconnect();
-    resize.disconnect();
-    reduced.removeEventListener('change', refresh);
-    document.removeEventListener('visibilitychange', refresh);
-    motion.forEach(stop);
+    observer.disconnect();
     layer.replaceChildren();
   };
 }
@@ -692,42 +419,13 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
   main { --glass-fill: rgba(10, 13, 10, .74); }
   .site-header, .site-header nav, main .glass, .banner-shape, .final-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.silk-strip, .silk-track, .silk-stencil {
+.silk-strip {
   position: absolute;
   left: 0;
   width: 100%;
   pointer-events: none;
 }
 .silk-band { display: block; width: 100%; height: 100%; object-fit: fill; max-height: none; }
-.silk-stencil {
-  top: 0;
-  height: 100%;
-  overflow: hidden;
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-}
-.silk-current {
-  height: calc(100% + var(--period));
-  opacity: 0;
-  background: linear-gradient(calc(180deg - var(--slant)),
-    transparent 20%, #dafe5344 35%, #fffeb8df 46%, #ceff7b40 53%, transparent 65%);
-  background-size: 100% var(--period);
-}
-.silk-light {
-  --glint: 225, 255, 79;
-  position: absolute;
-  width: 44px;
-  height: 44px;
-  left: -22px;
-  top: -22px;
-  opacity: 0;
-  background:
-    radial-gradient(circle, #fff 0 1px, #fcffb9 1.5px, transparent 3px),
-    radial-gradient(ellipse 1px 13px, #fff, transparent),
-    radial-gradient(ellipse 18px 1px, #fffef2, transparent),
-    radial-gradient(circle 8px, rgba(var(--glint),.85), transparent),
-    radial-gradient(circle 22px, rgba(var(--glint),.35), transparent);
-}
 @media (max-width: 699px), (pointer: coarse) and (max-height: 540px) {
   .story-copy h2, .section-heading h2, .focus-story-header h2 {
     font-size: clamp(1.75rem, 7.7vw, 2rem);
