@@ -145,18 +145,25 @@ function mountSilkLights(layer) {
   const threads = [
     [-1, 'lime'], [-.91, 'gold'], [-.68, 'mint'], [-.59, 'lime'],
     [-.2, 'gold'], [.17, 'cyan'], [.25, 'blue'], [.78, 'cyan'],
-  ].map(([offset, color], index) => {
-    const element = document.createElement('span');
-    element.className = `silk-glint silk-glint--${color}`;
-    layer.append(element);
-    return { element, offset, phase: (.22 + index * .31) % 1 };
+  ];
+  const stride = 1080;
+  const length = boundaries.at(-1);
+  // Keep the filament legible where the original photograph has very little light.
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const filaments = document.createElementNS(svgNS, 'svg');
+  filaments.classList.add('silk-filaments');
+  filaments.setAttribute('fill', 'none');
+  const paths = threads.map(([, color]) => {
+    const path = document.createElementNS(svgNS, 'path');
+    path.classList.add('silk-glint--' + color);
+    filaments.append(path);
+    return path;
   });
+  layer.append(filaments);
+  const epoch = document.timeline.currentTime ?? 0;
   let width = 0;
   let edges = [];
-  let current;
-  let animations = [];
-  let glintTimer;
-
+  let starMotion;
   // These curves match the filaments baked into the existing WebP artwork.
   function hero(progress, offset = -1) {
     const angle = progress * Math.PI * 2;
@@ -182,103 +189,130 @@ function mountSilkLights(layer) {
   }
 
   function position([x, y]) {
-    const index = boundaries.findIndex(end => y < end) - 1;
+    const index = y >= length ? boundaries.length - 2 : Math.max(0, boundaries.findIndex(end => y < end) - 1);
     const start = boundaries[index];
     const progress = (y - start) / (boundaries[index + 1] - start);
     return [x * width / 374, edges[index] + progress * (edges[index + 1] - edges[index])];
   }
 
-  const routes = new Map();
-  function addRoute(curve, duration, glintDuration, phase) {
-    const region = document.createElement('span');
-    region.className = 'silk-star-route';
-    layer.append(region);
-    routes.set(region, { curve, duration, glintDuration, phase, visible: 0 });
-  }
-  addRoute(hero, 26000, 16000, .25);
-  for (const [y] of knots.slice(1)) {
-    const start = y - 95;
-    const end = Math.min(y + 105, boundaries.at(-1) - 1);
-    addRoute((progress, offset) => filament(start + (end - start) * progress, offset), 10000, 6800, .5);
+  // Use one artwork coordinate throughout, including the join below the hero.
+  function point(distance, offset) {
+    if (distance <= 700) return position(hero(distance / 700, offset));
+    if (distance >= 760) return position(filament(distance, offset));
+    const [x, y] = hero(1, offset);
+    const [endX, endY] = filament(760, offset);
+    const t = (distance - 700) / 60;
+    return position([x + (endX - x) * t, y + (endY - y) * t]);
   }
 
-  function stopAnimations() {
-    clearTimeout(glintTimer);
-    animations.forEach(animation => animation.cancel());
-    animations = [];
+  function frames(start, span, offset, rotate) {
+    const count = Math.ceil(span / 16);
+    return Array.from({ length: count + 1 }, (_, i) => {
+      const distance = start + span * i / count;
+      const [x, y] = point(distance, offset);
+      let transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
+      if (rotate) {
+        const [nextX, nextY] = point(distance + .5, offset);
+        transform += ` rotate(${Math.atan2(nextY - y, nextX - x).toFixed(4)}rad)`;
+      }
+      return { transform };
+    });
   }
 
-  function animateRoute(resumeAt = [], switching = false) {
-    stopAnimations();
-    if (!current || !width || reduced.matches || document.hidden) return;
-    const { curve, duration, glintDuration, phase } = current;
+  function play(element, keyframes, duration, phase) {
+    const animation = element.animate(keyframes, {
+      duration, iterations: Infinity, iterationStart: phase, easing: 'linear',
+    });
+    // Adjacent spans meet at the same point and phase, even after a fast swipe.
+    animation.startTime = epoch;
+    return animation;
+  }
 
-    // Move only the small glows using compositor-friendly transforms and opacity.
-    function play(element, offset, period, startPhase, glint = false) {
-      const steps = glint ? 24 : 40;
-      const points = Array.from({ length: steps + 1 }, (_, index) => position(curve(index / steps, offset)));
-      const frames = points.map(([x, y], index) => {
-        const progress = index / steps;
-        let transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
-        if (glint) {
-          const [fromX, fromY] = points[Math.max(0, index - 1)];
-          const [toX, toY] = points[Math.min(steps, index + 1)];
-          transform += ` rotate(${Math.atan2(toY - fromY, toX - fromX).toFixed(3)}rad)`;
-        }
-        return { transform, opacity: Math.min(1, progress * 6, (1 - progress) * 6) };
-      });
-      const animation = element.animate(frames, { duration: period, iterations: Infinity, iterationStart: startPhase });
-      const time = resumeAt[animations.length];
-      if (time != null) animation.currentTime = time;
-      animations.push(animation);
+  const spans = new Map();
+  for (let start = 0; start < length; start += stride) {
+    const marker = document.createElement('span');
+    marker.className = 'silk-glint-region';
+    layer.append(marker);
+    spans.set(marker, {start, visible: false, lights: []});
+  }
+  layer.append(star);
+  const enabled = () => width > 0 && !reduced.matches && !document.hidden;
+
+  function clearSpan(span) {
+    for (const {element, animation} of span.lights) {
+      animation.cancel();
+      element.remove();
     }
-    play(star, -1, duration, phase);
-    function playGlints() {
-      for (const thread of threads) play(thread.element, thread.offset, glintDuration, thread.phase, true);
+    span.lights = [];
+  }
+
+  function updateSpan(span) {
+    if (!enabled() || !span.visible) {
+      clearSpan(span);
+      return;
     }
-    // A fast swipe can cross several routes before any glow is readable.
-    if (switching) glintTimer = setTimeout(playGlints, 240);
-    else playGlints();
+    if (span.lights.length) return;
+    span.lights = threads.map(([offset, color], index) => {
+      const element = document.createElement('span');
+      element.className = `silk-glint silk-glint--${color}`;
+      layer.insertBefore(element, star);
+      const animation = play(element, frames(span.start, stride, offset, true), 26800, (.22 + index * .31) % 1);
+      return { element, animation };
+    });
+  }
+
+  function refresh() {
+    if (enabled()) {
+      if (!starMotion) starMotion = play(star, frames(0, length, -1, false), length * 38, 175 / length);
+    } else {
+      starMotion?.cancel();
+      starMotion = null;
+    }
+    star.hidden = !enabled();
+    spans.forEach(updateSpan);
   }
 
   const visibility = new IntersectionObserver(entries => {
     for (const entry of entries) {
-      routes.get(entry.target).visible = entry.intersectionRect.height;
+      const span = spans.get(entry.target);
+      span.visible = entry.isIntersecting;
+      updateSpan(span);
     }
-    let next = current?.visible ? current : null;
-    for (const route of routes.values()) {
-      if (route.visible > (next?.visible ?? 0)) next = route;
-    }
-    if (next === current) return;
-    const switching = Boolean(current);
-    current = next;
-    animateRoute([], switching);
-  }, { threshold: [0, .1, .5, .9, 1] });
-  routes.forEach((_, region) => visibility.observe(region));
-  layer.append(star);
-  const refreshMotion = () => animateRoute();
-  reduced.addEventListener('change', refreshMotion);
-  document.addEventListener('visibilitychange', refreshMotion);
-
+  }, { rootMargin: '320px 0px' });
+  spans.forEach((_, marker) => visibility.observe(marker));
+  reduced.addEventListener('change', refresh);
+  document.addEventListener('visibilitychange', refresh);
   return {
     fit(nextWidth, nextEdges) {
-      if (width === nextWidth && edges.every((edge, index) => edge === nextEdges[index])) return;
-      const resumeAt = animations.map(animation => animation.currentTime);
+      if (width === nextWidth && edges.every((edge, i) => edge === nextEdges[i])) return;
       width = nextWidth;
       edges = nextEdges;
-      for (const [region, route] of routes) {
-        const [, first] = position(route.curve(0));
-        const [, last] = position(route.curve(1));
-        region.style.top = first + 'px';
-        region.style.height = (last - first) + 'px';
+      filaments.setAttribute('viewBox', `0 0 ${width} ${edges.at(-1)}`);
+      const steps = Math.ceil(length / 12);
+      threads.forEach(([offset], lane) => {
+        const commands = Array.from({length: steps + 1}, (_, i) => {
+          const [x, y] = point(length * i / steps, offset);
+          return `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
+        });
+        paths[lane].setAttribute('d', commands.join(' '));
+      });
+      starMotion?.cancel();
+      starMotion = null;
+      for (const [marker, span] of spans) {
+        clearSpan(span);
+        const [, top] = position([0, span.start]);
+        const [, bottom] = position([0, Math.min(length, span.start + stride)]);
+        marker.style.top = top + 'px';
+        marker.style.height = (bottom - top) + 'px';
       }
-      animateRoute(resumeAt);
+      refresh();
     },
     disconnect() {
       visibility.disconnect();
-      reduced.removeEventListener('change', refreshMotion);
-      document.removeEventListener('visibilitychange', refreshMotion);
-      stopAnimations();
+      reduced.removeEventListener('change', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      spans.forEach(clearSpan);
+      starMotion?.cancel();
     },
   };
 }
@@ -582,14 +616,16 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
   pointer-events: none;
 }
 .silk-band { display: block; width: 100%; height: 100%; object-fit: fill; max-height: none; }
-.silk-star-route { position: absolute; left: 0; width: 100%; pointer-events: none; }
+.silk-glint-region { position: absolute; left: 0; width: 100%; pointer-events: none; }
+.silk-filaments { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.silk-filaments path { stroke: var(--glint-core); stroke-width: .8px; stroke-opacity: .19; }
 .silk-glint {
   position: absolute;
   left: -20px;
   top: -6px;
   width: 40px;
   height: 12px;
-  opacity: 0;
+  opacity: 1;
   pointer-events: none;
   background:
     radial-gradient(ellipse 19px 1px, var(--glint-core), transparent),
@@ -606,7 +642,7 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
   top: -12px;
   width: 24px;
   height: 24px;
-  opacity: 0;
+  opacity: 1;
   pointer-events: none;
   background:
     radial-gradient(circle, #fffde1 0 1px, transparent 2.5px),
@@ -615,6 +651,10 @@ const O4=["План","Фокус","Фоновые звуки"],R4=["План д�
     radial-gradient(circle, #d9ff4f95, transparent 70%);
 }
 @media (max-width: 699px), (pointer: coarse) and (max-height: 540px) {
+  main .glass {
+    --glass-fill: rgba(10, 16, 11, .93);
+    background-color: var(--glass-fill);
+  }
   .story-copy h2, .section-heading h2, .focus-story-header h2 {
     font-size: clamp(1.75rem, 7.7vw, 2rem);
     line-height: 1.07;
