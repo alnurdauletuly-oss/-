@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -46,8 +47,13 @@ func run() error {
 	if len(os.Args) == 2 {
 		command = os.Args[1]
 	}
-	if len(os.Args) > 2 || len(os.Args) == 2 && command != "migrate" && command != "preview" && command != "serve" {
-		return errors.New("usage: jospat [migrate|preview|serve]")
+	switch command {
+	case "", "migrate", "preview", "serve", "serve-migrate":
+	default:
+		return errors.New("usage: jospat [migrate|preview|serve|serve-migrate]")
+	}
+	if len(os.Args) > 2 || len(os.Args) == 2 && command == "" {
+		return errors.New("usage: jospat [migrate|preview|serve|serve-migrate]")
 	}
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
@@ -106,11 +112,19 @@ func run() error {
 	if analyticsLocal && secureCookies && len(moderatorToken) < 32 {
 		return errors.New("JOSPAT_MODERATOR_ANALYTICS_TOKEN must have at least 32 characters")
 	}
+	if command == "serve-migrate" {
+		migration, cancel := context.WithTimeout(ctx, time.Minute)
+		err := migrate(migration, db)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("apply database migration: %w", err)
+		}
+	}
 	app := &application{db: db, secureCookies: secureCookies, passwordSlots: make(chan struct{}, 4),
 		trustedProxies: proxies, authMailJobs: make(chan authMailJob, 64), noteUploadSlots: make(chan struct{}, 2),
 		analytics: analytics, analyticsLocal: analyticsLocal, moderatorToken: moderatorToken, google: google}
 	handler := app.routes()
-	if command == "preview" || command == "serve" {
+	if command == "preview" || command == "serve" || command == "serve-migrate" {
 		root, err := os.OpenRoot("..")
 		if err != nil {
 			return err

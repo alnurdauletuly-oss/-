@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: jospat-test
+    runtime: go
+    plan: free
+    region: frankfurt
+    buildCommand: cd backend && go build -trimpath -o jospat .
+    startCommand: cd backend && exec ./jospat serve-migrate
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: jospat-test-db
+          property: connectionString
+      - key: JOSPAT_INSECURE_DEV
+        value: "0"
+      - key: JOSPAT_ADDR
+        value: "0.0.0.0:10000"
+      - key: JOSPAT_ANALYTICS_ENABLED
+        value: "0"
+      - key: JOSPAT_RESEND_API_KEY
+        sync: false
+      - key: JOSPAT_RESEND_FROM
+        sync: false
+
+databases:
+  - name: jospat-test-db
+    plan: free
+    region: frankfurt
+    ipAllowList: []

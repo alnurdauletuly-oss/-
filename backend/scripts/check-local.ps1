@@ -77,6 +77,35 @@ try {
 
     Write-Host 'Building JOSPAT and applying migrations...'
     Invoke-Checked $go @('build', '-o', $binary, '.') 'Go build'
+    $env:JOSPAT_INSECURE_DEV = '0'
+    $env:JOSPAT_ANALYTICS_ENABLED = '0'
+    $env:JOSPAT_RESEND_API_KEY = 'local-startup-check'
+    $env:JOSPAT_RESEND_FROM = 'preview-check@example.test'
+    try {
+        $preview = Start-Process -FilePath $binary -ArgumentList 'serve-migrate' -WorkingDirectory $backend -PassThru -WindowStyle Hidden `
+            -RedirectStandardError $previewLog -RedirectStandardOutput (Join-Path $directory 'serve-out.log')
+        $ready = $false
+        for ($attempt = 0; $attempt -lt 40 -and -not $preview.HasExited; $attempt++) {
+            try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:$previewPort/healthz" -TimeoutSec 2
+                if ($health.status -eq 'ok') { $ready = $true; break }
+            } catch {
+                Start-Sleep -Milliseconds 150
+            }
+        }
+        if (-not $ready) { throw 'serve-migrate failed to start on the empty database.' }
+        $usersTable = & $psql -X -qAt -w -h 127.0.0.1 -p $postgresPort -U $tempUser -d postgres -c "SELECT to_regclass('public.users')"
+        if ($LASTEXITCODE -ne 0 -or $usersTable -ne 'users') { throw 'serve-migrate did not initialize PostgreSQL.' }
+        Write-Host 'PASS: serve-migrate initialized the empty database and passed its health check.'
+    } finally {
+        if ($preview -and -not $preview.HasExited) {
+            Stop-Process -Id $preview.Id -Force
+            [void]$preview.WaitForExit(5000)
+        }
+        Remove-Item Env:JOSPAT_RESEND_API_KEY, Env:JOSPAT_RESEND_FROM
+        $env:JOSPAT_INSECURE_DEV = '1'
+        $env:JOSPAT_ANALYTICS_ENABLED = '1'
+    }
     Invoke-Checked $binary @('migrate') 'Database migration'
 
     Write-Host 'Running Go tests and go vet...'
