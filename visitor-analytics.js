@@ -1,4 +1,4 @@
-// Same-origin pilot analytics. Only event categories, random browser IDs and timestamps leave the page.
+// Same-origin pilot analytics. Event categories, opaque browser IDs and bounded campaign tags leave the page.
 (() => {
   'use strict';
   const site = document.currentScript.dataset.site;
@@ -30,21 +30,33 @@
   }
   if (optedOut()) {
     remove('localStorage','visitor');
-    for (const name of ['queue','visit','seen','source']) remove('sessionStorage',name);
+    for (const name of ['queue','visit','seen','source','owner','utm']) remove('sessionStorage',name);
     return;
   }
   if (!crypto.randomUUID) return;
 
+  const utmFields = {utmSource:'utm_source',utmCampaign:'utm_campaign',utmContent:'utm_content'};
+  const campaignTag = value => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value || '') ? value : '';
+  const readTags = value => Object.fromEntries(Object.keys(utmFields).flatMap(key => {
+    const slug = campaignTag(value[key]);
+    return slug ? [[key,slug]] : [];
+  }));
+  const entryTags = readTags(Object.fromEntries(Object.entries(utmFields).map(([key,param]) =>
+    [key,entryURL.searchParams.get(param)])));
+  const explicitCreator = entryURL.searchParams.get('utm_medium')?.toLowerCase() === 'creator' || entryTags.utmSource?.toLowerCase() === 'creator';
   function channel() {
-    const tags = {ig:'instagram',instagram:'instagram',tg:'telegram',telegram:'telegram',tiktok:'tiktok',referral:'referral'};
-    const utm = entryURL.searchParams.get('utm_source')?.toLowerCase();
+    if (explicitCreator) return 'creator';
+    const tags = {ig:'instagram',instagram:'instagram',tg:'telegram',telegram:'telegram',tiktok:'tiktok',whatsapp:'whatsapp',wa:'whatsapp',referral:'referral',recommendation:'referral'};
+    const utm = entryTags.utmSource?.toLowerCase();
     if (utm && Object.hasOwn(tags,utm)) return tags[utm];
     let host = '';
     try { host = new URL(document.referrer).hostname; } catch {}
     if (/(^|\.)instagram\.com$/.test(host)) return 'instagram';
     if (/(^|\.)(t\.me|telegram\.org)$/.test(host)) return 'telegram';
+    if (/(^|\.)(wa\.me|whatsapp\.com)$/.test(host)) return 'whatsapp';
     if (/(^|\.)tiktok\.com$/.test(host)) return 'tiktok';
-    return utm || (host && host !== location.hostname) ? 'other' : 'direct';
+    if (utm) return 'other';
+    return host && host !== location.hostname ? 'referral' : 'direct';
   }
 
   function currentSection() {
@@ -63,16 +75,26 @@
   let visit = stored('sessionStorage','visit');
   let lastSeen = Number(stored('sessionStorage','seen'));
   let source = stored('sessionStorage','source') || channel();
+  let utm = entryTags;
+  try { utm = readTags(JSON.parse(stored('sessionStorage','utm') || 'null') ?? entryTags); } catch {}
+  if (site === 'landing' && (explicitCreator || Object.keys(entryTags).length) &&
+      (channel() !== source || JSON.stringify(utm) !== JSON.stringify(entryTags))) {
+    source = channel();
+    visit = null;
+  }
   let section = currentSection();
   let queue = [];
   try {
     const pending = JSON.parse(stored('sessionStorage','queue') || '[]');
     if (Array.isArray(pending)) queue = pending.filter(event => event.occurred > now() - dayLength).slice(-100);
   } catch {}
+  let signedIn = false;
+  let queueOwner = stored('sessionStorage','owner');
+  let readyRecorded = false;
   let busy = false, retryAt = 0, failures = 0;
   const persistQueue = () => write('sessionStorage','queue',JSON.stringify(queue));
   const post = events => fetch(endpoint, {
-    method:'POST', credentials:'omit', referrerPolicy:'no-referrer',
+    method:'POST', credentials:'same-origin', referrerPolicy:'no-referrer',
     headers:{'Content-Type':'application/json'}, body:JSON.stringify({events}),
     keepalive:true, signal:AbortSignal.timeout(10000)
   });
@@ -81,7 +103,8 @@
     if (busy || now() < retryAt || optedOut()) return;
     queue = queue.filter(event => event.occurred > now() - dayLength);
     if (!queue.length) return;
-    const batch = queue.slice(0,20);
+    const batch = queue.filter(event => !event.signedIn || signedIn).slice(0,20);
+    if (!batch.length) return;
     busy = true;
     try {
       const response = await post(batch);
@@ -95,38 +118,47 @@
     } finally {
       busy = false;
     }
-    if (queue.length && now() >= retryAt) void flush();
+    if (queue.some(event => !event.signedIn || signedIn) && now() >= retryAt) void flush();
   }
 
-  function record(kind, seconds = 0, bridge = '') {
-    if (optedOut()) return;
-    const t = now();
+  function ensureVisit(t) {
     if (!isID(visit) || t - lastSeen >= visitTimeout ||
         Math.floor((t + almatyOffset) / dayLength) !== Math.floor((lastSeen + almatyOffset) / dayLength)) {
       visit = newId();
       source = channel();
+      utm = entryTags;
+      write('sessionStorage','utm',JSON.stringify(utm));
       write('sessionStorage','visit',visit);
       write('sessionStorage','source',source);
     }
-    lastSeen = t;
-    write('sessionStorage','seen',String(t));
-    queue.push({id:newId(),visitor,visit,site,section,kind,seconds,bridge,device,source,occurred:t});
+    lastSeen = Math.max(t,lastSeen || 0);
+    write('sessionStorage','seen',String(lastSeen));
+  }
+
+  function context() {
+    if (optedOut()) return '';
+    ensureVisit(now());
+    return [visitor,visit,source,device].join(':');
+  }
+
+  function record(kind, seconds = 0, bridge = '', t = now()) {
+    if (optedOut()) return;
+    ensureVisit(t);
+    queue.push({id:newId(),visitor,visit,site,section,kind,seconds,bridge,device,source,occurred:t,...utm,
+      ...(signedIn ? {signedIn:true} : {})});
     if (queue.length > 100) queue.shift();
     persistQueue();
     void flush();
   }
 
-  let tick = now(), interaction = tick, remainder = 0;
+  let tick = now(), interaction = tick;
   let foreground = !document.hidden && document.hasFocus();
   function account() {
     const end = now();
-    if (foreground) remainder += Math.max(0,Math.min(end,interaction + activeTimeout) - tick);
+    const activeEnd = Math.min(end,interaction + activeTimeout);
+    const seconds = foreground ? Math.min(15,Math.max(0,Math.floor((activeEnd-tick)/1000))) : 0;
     tick = end;
-    const seconds = Math.min(60,Math.floor(remainder / 1000));
-    if (seconds) {
-      remainder -= seconds * 1000;
-      record('active',seconds);
-    }
+    if (seconds) record('active',seconds,'',activeEnd);
   }
 
   function visibility() {
@@ -152,7 +184,7 @@
   document.addEventListener('visibilitychange',visibility);
   window.addEventListener('pagehide',() => {
     account();
-    const pending = queue.slice(-20);
+    const pending = queue.filter(event => !event.signedIn || signedIn).slice(-20);
     if (pending.length && !optedOut()) void post(pending).catch(() => {});
   });
   window.addEventListener('online',flush);
@@ -165,7 +197,6 @@
       const next = currentSection();
       if (next !== section) {
         account();
-        remainder = 0;
         section = next;
         record('view');
       }
@@ -174,13 +205,37 @@
       ['task_created', data => (data.tasks || []).map(task => task.id)],
       ['habit_done', data => (data.habits || []).flatMap(habit => habit.done.map(day => habit.id + ':' + day))],
       ['goal_created', data => (data.goals || []).map(goal => goal.id)],
-      ['focus_finished', data => (data.focusSessions || []).map(session => session.id)]
+      ['focus_finished', data => (data.focusSessions || []).map(session => session.id)],
+      ['calendar_saved', data => (data.events || []).map(event => event.id)],
+      ['mind_saved', data => (data.maps || []).map(map => map.id)]
     ]);
     const identifiers = data => new Map([...actions].map(([kind,extract]) => [kind,new Set(extract(data))]));
     let savedState;
     let lastSaveError = 0;
     window.jospatAnalytics = {
-      workspaceLoaded(data) { savedState = identifiers(data); },
+      context,
+      workspaceLoaded(data,account) {
+        if (!account) return;
+        if (queueOwner !== account) {
+          queue = queue.filter(event => !event.signedIn);
+          queueOwner = account;
+          write('sessionStorage','owner',account);
+          persistQueue();
+        }
+        signedIn = true;
+        if (!readyRecorded) {
+          record('ready_with_account');
+          readyRecorded = true;
+        }
+        savedState = identifiers(data);
+      },
+      signedOut() {
+        signedIn = readyRecorded = false;
+        queue = queue.filter(event => !event.signedIn);
+        queueOwner = null;
+        remove('sessionStorage','owner');
+        persistQueue();
+      },
       workspaceSaved(data) {
         const next = identifiers(data);
         if (savedState) {
@@ -204,8 +259,14 @@
       const target = new URL(link.href);
       if (target.origin !== location.origin || target.pathname !== '/' || target.hash !== '#home') return;
       const original = link.getAttribute('href');
+      account();
       const bridge = newId();
       target.searchParams.set('jt',bridge);
+      for (const [field,param] of Object.entries(utmFields)) {
+        if (utm[field]) target.searchParams.set(param,utm[field]);
+      }
+      if (source === 'creator') target.searchParams.set('utm_medium','creator');
+      if (source !== 'direct' && !utm.utmSource) target.searchParams.set('utm_source',source);
       link.href = target.href;
       record('launch',0,bridge);
       setTimeout(() => { if (link.href === target.href) link.setAttribute('href',original); },0);

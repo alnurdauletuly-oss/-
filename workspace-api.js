@@ -6,6 +6,7 @@ const workspaceAPI = (() => {
   const fromLanding = new URLSearchParams(location.search).get('entry') === 'landing';
   let authMode = fromLanding ? 'register' : 'login';
   let suggestedEmail = '';
+  const manualTasks = new Set();
   let googleAvailable = false;
   let googleMessage = '';
   const googleMessages = {
@@ -22,7 +23,9 @@ const workspaceAPI = (() => {
   }
 
   async function request(path, options = {}) {
-    const response = await fetch('/api' + path, {credentials:'same-origin', ...options});
+    const pilot = options.method && options.method !== 'GET' ? window.jospatAnalytics?.context() : '';
+    const headers = pilot ? {...options.headers,'X-Jospat-Pilot':pilot} : options.headers;
+    const response = await fetch('/api' + path, {credentials:'same-origin', ...options, headers});
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
       throw Object.assign(new Error(body.error || 'request_failed'), {status:response.status, code:body.error, section:body.section});
@@ -37,7 +40,7 @@ const workspaceAPI = (() => {
   async function load(recover = false) {
     const response = await request('/workspace');
     const data = normalize(await response.json());
-    window.jospatAnalytics?.workspaceLoaded(data);
+    window.jospatAnalytics?.workspaceLoaded(data,account?.id);
     tag = response.headers.get('ETag');
     state = data;
     queued = null;
@@ -83,6 +86,7 @@ const workspaceAPI = (() => {
       await load(true);
     } catch (error) {
       account = null;
+      window.jospatAnalytics?.signedOut();
       googleAvailable = (await providers).google === true;
       phase = error.status === 401 ? 'auth' : 'error';
       render();
@@ -219,7 +223,11 @@ const workspaceAPI = (() => {
       try {
         while (queued) {
           const draft = queued;
-          const response = await request('/workspace', json('PUT',draft,{'If-Match':tag}));
+          const marked = draft.tasks.filter(task => manualTasks.has(task.id)).map(task => task.id).slice(0,64);
+          const headers = {'If-Match':tag};
+          if (marked.length && window.jospatAnalytics?.context()) headers['X-Jospat-Pilot-Manual'] = marked.join(',');
+          const response = await request('/workspace', json('PUT',draft,headers));
+          for (const id of marked) manualTasks.delete(id);
           tag = response.headers.get('ETag');
           if (queued === draft) queued = null;
           remember();
@@ -271,7 +279,8 @@ const workspaceAPI = (() => {
       const button = event.target.closest('button');
       if (!button) return;
       if (button.hasAttribute('data-workspace-google')) {
-        location.assign('/api/auth/google/start');
+        const context = window.jospatAnalytics?.context();
+        location.assign('/api/auth/google/start' + (context ? '?' + new URLSearchParams({pilot:context}) : ''));
       } else if (button.id === 'workspace-google-link') {
         if (await flush()) location.assign('/api/auth/google/link');
         else $('backup-status').textContent = 'Сначала сохрани изменения или скачай копию.';
@@ -306,6 +315,7 @@ const workspaceAPI = (() => {
           pauseFocusAmbience();
           $('backup').close();
           account = null;
+        window.jospatAnalytics?.signedOut();
           state = normalize({});
           phase = 'auth';
           authMode = 'login';
@@ -327,5 +337,5 @@ const workspaceAPI = (() => {
     void connect();
   }
 
-  return {enabled, ready:() => phase === 'ready', email:() => account?.email, google:() => googleAvailable, start, panel, save, flush, importCopy, request};
+  return {enabled,markManualTask:id => { if (window.jospatAnalytics) manualTasks.add(id); }, ready:() => phase === 'ready', email:() => account?.email, google:() => googleAvailable, start, panel, save, flush, importCopy, request};
 })();

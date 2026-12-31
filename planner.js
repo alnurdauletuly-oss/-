@@ -80,7 +80,9 @@ function plannerSubmit(event) {
     if (!name) return;
     const parent = state.tasks.find(item => item.id === form.dataset.parentId);
     if (form.dataset.parentId && !parent) return;
-    state.tasks.push({id:crypto.randomUUID(), name, date:parent?.date || form.dataset.quickTask, done:false,
+    const id = crypto.randomUUID();
+    workspaceAPI.markManualTask(id);
+    state.tasks.push({id, name, date:parent?.date || form.dataset.quickTask, done:false,
       ...(parent ? {parentId:parent.id} : {})});
   }
   if (!save()) return;
@@ -278,7 +280,9 @@ function savePlannerTask(name, {task, parentId}) {
   const project = $('task-project').value.trim();
   const time = $('task-time').value;
   if (!task) {
-    state.tasks.push({id:crypto.randomUUID(), name, date, priority, project, time, done:false, parentId});
+    const id = crypto.randomUUID();
+    workspaceAPI.markManualTask(id);
+    state.tasks.push({id, name, date, priority, project, time, done:false, parentId});
     return;
   }
   const moved = [task, ...state.tasks.filter(item => item.parentId === task.id)];
