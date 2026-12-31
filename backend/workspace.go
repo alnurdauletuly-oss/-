@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -104,6 +106,7 @@ func (app *application) putWorkspace(w http.ResponseWriter, r *http.Request, acc
 		respond(w, http.StatusUnprocessableEntity, noteIssue)
 		return
 	}
+	previous := append(json.RawMessage(nil), current...)
 	if err = storeWorkspace(ctx, tx, account.ID, backup.Data, after); err == nil {
 		err = tx.QueryRow(ctx, workspaceSnapshot, account.ID).Scan(&current)
 	}
@@ -113,6 +116,9 @@ func (app *application) putWorkspace(w http.ResponseWriter, r *http.Request, acc
 	if err != nil {
 		writeWorkspaceError(w, err)
 		return
+	}
+	if app.pilotEnabled(r) && r.Header.Get("X-Jospat-Pilot") != "" {
+		app.recordPilot(r, r.Header.Get("X-Jospat-Pilot"), account.ID, "tasks", pilotTaskActions(readPilotTasks(previous), readPilotTasks(current), account.ID, slices.Collect(strings.SplitSeq(r.Header.Get("X-Jospat-Pilot-Manual"), ",")))...)
 	}
 	w.Header().Set("ETag", workspaceTag(current))
 	w.Header().Set("Cache-Control", "no-store")

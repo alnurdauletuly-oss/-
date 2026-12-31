@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -75,12 +78,26 @@ func (app *application) storeAnalytics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	_, err := app.db.Exec(ctx, `INSERT INTO analytics_events
-		(id,visitor,visit,site,section,kind,seconds,bridge,device,source,occurred)
-		SELECT id,visitor,visit,site,section,kind,seconds,NULLIF(bridge,'')::uuid,device,source,occurred
+	var account string
+	if digest := app.sessionDigest(r); digest != nil && slices.ContainsFunc(batch.Events, func(event analyticsEvent) bool { return event.SignedIn }) {
+		err := app.db.QueryRow(ctx, `SELECT user_id::text FROM sessions WHERE token_hash=$1 AND expires_at>now()`, digest).Scan(&account)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			databaseError(w, "resolve analytics session", err)
+			return
+		}
+	}
+	_, err := app.db.Exec(ctx, `WITH received AS (
+		SELECT e.*,count(*) OVER(PARTITION BY id)-1 AS retries
 		FROM jsonb_to_recordset($1::jsonb) AS e(id uuid, visitor uuid, visit uuid, site text, section text,
-			kind text, seconds integer, bridge text, device text, source text, occurred bigint)
-		ON CONFLICT (id) DO NOTHING`, batch.Events)
+			kind text, seconds integer, bridge text, device text, source text, occurred bigint,"signedIn" boolean,"utmSource" text,"utmCampaign" text,"utmContent" text)
+	)
+	INSERT INTO analytics_events (id,visitor,visit,site,section,kind,seconds,bridge,device,source,occurred,pilot_account,pilot_retries,utm_source,utm_campaign,utm_content)
+		SELECT DISTINCT ON(id) id,visitor,visit,site,section,kind,seconds,NULLIF(bridge,'')::uuid,device,source,occurred,
+			CASE WHEN "signedIn" THEN NULLIF($2,'')::uuid ELSE NULL END,retries,
+			COALESCE("utmSource",''),COALESCE("utmCampaign",''),COALESCE("utmContent",'')
+		FROM received ORDER BY id,occurred
+		ON CONFLICT (id) DO UPDATE SET pilot_retries=least(2147483647,analytics_events.pilot_retries::bigint+1+EXCLUDED.pilot_retries)`,
+		batch.Events, account)
 	if err != nil {
 		databaseError(w, "store analytics events", err)
 		return
@@ -90,8 +107,19 @@ func (app *application) storeAnalytics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (app *application) authorizeModerator(w http.ResponseWriter, r *http.Request) bool {
-	if app.secureCookies && (app.moderatorToken == "" || subtle.ConstantTimeCompare(
-		[]byte(r.Header.Get("Authorization")), []byte("Bearer "+app.moderatorToken)) != 1) {
+	if app.secureCookies {
+		return app.authorizeModeratorFeed(w, r)
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		fail(w, http.StatusForbidden, "cross_origin_request")
+		return false
+	}
+	return true
+}
+
+func (app *application) authorizeModeratorFeed(w http.ResponseWriter, r *http.Request) bool {
+	if app.moderatorToken == "" || subtle.ConstantTimeCompare(
+		[]byte(r.Header.Get("Authorization")), []byte("Bearer "+app.moderatorToken)) != 1 {
 		fail(w, http.StatusUnauthorized, "moderator_authentication_required")
 		return false
 	}

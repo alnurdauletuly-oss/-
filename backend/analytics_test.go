@@ -52,6 +52,10 @@ func TestPilotAnalytics(t *testing.T) {
 		{&application{analytics: forwarder}, string(payload), "https://other.example", "", 403},
 		{&application{analytics: forwarder}, string(payload), "", "1", 204},
 		{&application{analytics: forwarder}, strings.Replace(string(payload), `"seconds":0`, `"email":"private@example.test","seconds":0`, 1), "", "", 400},
+		{&application{analytics: forwarder}, strings.Replace(string(payload), `"kind":"launch"`, `"kind":"pilot_manual_task_create"`, 1), "", "", 400},
+		{&application{analytics: forwarder}, strings.Replace(string(payload), `"kind":"launch"`, `"kind":"pilot_google_signup"`, 1), "", "", 400},
+		{&application{analytics: forwarder}, strings.Replace(string(payload), `"seconds":0`, `"account":"arbitrary","seconds":0`, 1), "", "", 400},
+		{&application{analytics: forwarder}, strings.Replace(string(payload), `"source":"direct"`, `"source":"unrecognized"`, 1), "", "", 400},
 		{&application{analytics: forwarder}, string(payload), "", "", 204},
 	} {
 		request := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(test.body))
@@ -84,6 +88,33 @@ func TestPilotAnalytics(t *testing.T) {
 			if recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), marker) != enabled {
 				t.Errorf("%s disagrees with analytics setting %t", path, enabled)
 			}
+		}
+	}
+}
+
+func TestPilotFeedRequiresServerAuthorization(t *testing.T) {
+	for _, check := range []struct {
+		token  string
+		header string
+		site   string
+		status int
+	}{
+		{"", "", "", 401},
+		{"local-stub", "", "", 401},
+		{"local-stub", "Bearer wrong", "", 401},
+		{"local-stub", "Bearer local-stub", "cross-site", 403},
+	} {
+		app := application{analyticsLocal: true, moderatorToken: check.token}
+		req := httptest.NewRequest("GET", "/api/moderator/pilot-events", nil)
+		req.Header.Set("Authorization", check.header)
+		req.Header.Set("Sec-Fetch-Site", check.site)
+		res := httptest.NewRecorder()
+		app.routes().ServeHTTP(res, req)
+		if res.Code != check.status {
+			t.Errorf("status %d, expected %d", res.Code, check.status)
+		}
+		if res.Header().Get("Cache-Control") != "no-store" {
+			t.Error("authorization response must not be cached")
 		}
 	}
 }

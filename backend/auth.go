@@ -147,6 +147,7 @@ func (app *application) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app.setSessionCookie(w, token, int(sessionAge/time.Second))
+	app.recordPilot(r, r.Header.Get("X-Jospat-Pilot"), account.ID, "home", pilotAction{"pilot_login_success", ""})
 	respond(w, http.StatusOK, account)
 }
 

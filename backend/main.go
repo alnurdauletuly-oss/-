@@ -48,14 +48,23 @@ func run() error {
 		command = os.Args[1]
 	}
 	switch command {
-	case "", "migrate", "preview", "serve", "serve-migrate":
+	case "", "migrate", "preview", "serve", "serve-migrate", "serve-staging":
 	default:
-		return errors.New("usage: jospat [migrate|preview|serve|serve-migrate]")
+		return errors.New("usage: jospat [migrate|preview|serve|serve-migrate|serve-staging]")
 	}
 	if len(os.Args) > 2 || len(os.Args) == 2 && command == "" {
-		return errors.New("usage: jospat [migrate|preview|serve|serve-migrate]")
+		return errors.New("usage: jospat [migrate|preview|serve|serve-migrate|serve-staging]")
 	}
 	databaseURL := os.Getenv("DATABASE_URL")
+	staging := command == "serve-staging"
+	var stagingConfig stagingSettings
+	if staging {
+		var err error
+		stagingConfig, err = loadStagingSettings(databaseURL)
+		if err != nil {
+			return err
+		}
+	}
 	if databaseURL == "" {
 		return errors.New("DATABASE_URL is required")
 	}
@@ -92,13 +101,19 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	sender, err := authMailSender(secureCookies)
-	if err != nil {
-		return err
+	sender := sendAuthMail(func(context.Context, authMessage) error { return nil })
+	if !staging {
+		sender, err = authMailSender(secureCookies)
+		if err != nil {
+			return err
+		}
 	}
-	google, err := loadGoogleLogin(!secureCookies)
-	if err != nil {
-		return err
+	var google *googleLogin
+	if !staging {
+		google, err = loadGoogleLogin(!secureCookies)
+		if err != nil {
+			return err
+		}
 	}
 	analytics, err := newAnalyticsForwarder(os.Getenv("JOSPAT_ANALYTICS_URL"), !secureCookies)
 	if err != nil {
@@ -112,9 +127,12 @@ func run() error {
 	if analyticsLocal && secureCookies && len(moderatorToken) < 32 {
 		return errors.New("JOSPAT_MODERATOR_ANALYTICS_TOKEN must have at least 32 characters")
 	}
-	if command == "serve-migrate" {
+	if command == "serve-migrate" || staging {
 		migration, cancel := context.WithTimeout(ctx, time.Minute)
 		err := migrate(migration, db)
+		if err == nil && staging {
+			err = stagingConfig.seed(migration, db)
+		}
 		cancel()
 		if err != nil {
 			return fmt.Errorf("apply database migration: %w", err)
@@ -124,7 +142,7 @@ func run() error {
 		trustedProxies: proxies, authMailJobs: make(chan authMailJob, 64), noteUploadSlots: make(chan struct{}, 2),
 		analytics: analytics, analyticsLocal: analyticsLocal, moderatorToken: moderatorToken, google: google}
 	handler := app.routes()
-	if command == "preview" || command == "serve" || command == "serve-migrate" {
+	if command == "preview" || command == "serve" || command == "serve-migrate" || staging {
 		root, err := os.OpenRoot("..")
 		if err != nil {
 			return err
@@ -135,6 +153,9 @@ func run() error {
 			return errors.New("run from the backend directory next to the project's index.html")
 		}
 		handler = previewHandler(root, handler, analytics != nil || analyticsLocal, !secureCookies)
+	}
+	if staging {
+		handler = stagingConfig.guard(handler)
 	}
 	go app.deliverAuthMail(ctx, sender)
 	go app.cleanupAuth(ctx)
@@ -241,10 +262,12 @@ func (app *application) routes() http.Handler {
 	mux.HandleFunc("PUT /api/note-files/{id}", app.authenticated(app.putNoteFile))
 	mux.HandleFunc("POST /api/support/reports", app.submitSupportReport)
 	mux.HandleFunc("GET /api/support", app.listSupportReports)
+	mux.HandleFunc("GET /api/support/audit", app.listSupportAudit)
 	mux.HandleFunc("PATCH /api/support/{id}", app.updateSupportReport)
 	if app.analyticsLocal {
 		mux.HandleFunc("POST /api/analytics/events", app.storeAnalytics)
 		mux.HandleFunc("GET /api/moderator/analytics", app.getModeratorAnalytics)
+		mux.HandleFunc("GET /api/moderator/pilot-events", app.getPilotEvents)
 	} else if app.analytics != nil {
 		mux.HandleFunc("POST /api/analytics/events", app.analytics.receive)
 	}

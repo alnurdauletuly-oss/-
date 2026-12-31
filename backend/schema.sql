@@ -218,3 +218,23 @@ CREATE TABLE IF NOT EXISTS support_reports (
 );
 
 CREATE INDEX IF NOT EXISTS support_reports_kind_idx ON support_reports (kind, report_number DESC);
+
+-- Pilot metadata, additive for databases initialized before this feature.
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS pilot_account uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS pilot_key text NOT NULL DEFAULT '';
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS pilot_sequence integer NOT NULL DEFAULT 0;
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS pilot_retries integer NOT NULL DEFAULT 0;
+ALTER TABLE google_auth_flows ADD COLUMN IF NOT EXISTS pilot_context text NOT NULL DEFAULT '';
+
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS utm_source text NOT NULL DEFAULT '';
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS utm_campaign text NOT NULL DEFAULT '';
+ALTER TABLE analytics_events ADD COLUMN IF NOT EXISTS utm_content text NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS support_status_audit (
+    audit_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    report_id uuid NOT NULL REFERENCES support_reports(id) ON DELETE CASCADE,
+    actor text NOT NULL,
+    previous_status text NOT NULL CHECK (previous_status IN ('new','work','closed')),
+    new_status text NOT NULL CHECK (new_status IN ('new','work','closed')),
+    occurred_at timestamptz NOT NULL DEFAULT now()
+);

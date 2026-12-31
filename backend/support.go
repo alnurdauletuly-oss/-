@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +32,8 @@ type supportReport struct {
 }
 
 const supportPageSize = 25
+
+var supportActor = regexp.MustCompile(`^[A-Za-z0-9_-]{1,160}$`)
 
 func supportKind(value string) bool {
 	return slices.Contains([]string{"bug", "question", "idea"}, value)
@@ -151,14 +154,77 @@ func (app *application) updateSupportReport(w http.ResponseWriter, r *http.Reque
 		fail(w, http.StatusBadRequest, "invalid_support_status")
 		return
 	}
-	update, err := app.db.Exec(r.Context(), `UPDATE support_reports SET status=$2 WHERE id=$1::text::uuid`, id, input.Status)
-	if err != nil {
-		databaseError(w, "update support report", err)
+	actor := r.Header.Get("X-Jospat-Moderator")
+	if actor == "" && !app.secureCookies {
+		actor = "local-preview"
+	}
+	if !supportActor.MatchString(actor) {
+		fail(w, http.StatusForbidden, "moderator_actor_required")
 		return
 	}
-	if update.RowsAffected() == 0 {
+	ctx := r.Context()
+	tx, err := app.db.Begin(ctx)
+	if err != nil {
+		databaseError(w, "open support audit transaction", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	var previous string
+	err = tx.QueryRow(ctx, `SELECT status FROM support_reports WHERE id=$1::uuid FOR UPDATE`, id).Scan(&previous)
+	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, http.StatusNotFound, "support_report_not_found")
 		return
 	}
+	if err != nil {
+		databaseError(w, "load support report status", err)
+		return
+	}
+	if previous != input.Status {
+		if _, err = tx.Exec(ctx, `UPDATE support_reports SET status=$2 WHERE id=$1::uuid`, id, input.Status); err == nil {
+			_, err = tx.Exec(ctx, `INSERT INTO support_status_audit(report_id,actor,previous_status,new_status)
+				VALUES($1::uuid,$2,$3,$4)`, id, actor, previous, input.Status)
+		}
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		databaseError(w, "write support audit transaction", err)
+		return
+	}
 	respond(w, http.StatusOK, map[string]string{"id": id, "status": input.Status})
+}
+
+func (app *application) listSupportAudit(w http.ResponseWriter, r *http.Request) {
+	if !app.authorizeModeratorFeed(w, r) {
+		return
+	}
+	rows, err := app.db.Query(r.Context(), `SELECT report_id::text,actor,previous_status,new_status,
+		floor(extract(epoch FROM occurred_at)*1000)::bigint FROM support_status_audit ORDER BY audit_id DESC LIMIT 100`)
+	if err != nil {
+		databaseError(w, "read support audit", err)
+		return
+	}
+	defer rows.Close()
+	type entry struct {
+		ReportID string `json:"report_id"`
+		Actor    string `json:"actor"`
+		Previous string `json:"previous_status"`
+		New      string `json:"new_status"`
+		Occurred int64  `json:"occurred_at"`
+	}
+	items := []entry{}
+	for rows.Next() {
+		var item entry
+		if err = rows.Scan(&item.ReportID, &item.Actor, &item.Previous, &item.New, &item.Occurred); err != nil {
+			databaseError(w, "read support audit row", err)
+			return
+		}
+		items = append(items, item)
+	}
+	if err = rows.Err(); err != nil {
+		databaseError(w, "read support audit rows", err)
+		return
+	}
+	respond(w, http.StatusOK, map[string]any{"entries": items})
 }

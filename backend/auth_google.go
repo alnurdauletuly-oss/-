@@ -87,9 +87,17 @@ func (app *application) startGoogle(w http.ResponseWriter, r *http.Request, sess
 	state, digest := newAuthSecret()
 	nonce, _ := newAuthSecret()
 	verifier := oauth2.GenerateVerifier()
-	_, err := app.db.Exec(r.Context(), `INSERT INTO google_auth_flows (state_hash,nonce,verifier,link_session,expires_at)
-		VALUES ($1,$2,$3,$4,now()+$5::int*interval '1 second')`, digest, nonce, verifier, session, int(googleFlowAge/time.Second))
+	var pilot string
+	if session == nil && app.pilotEnabled(r) {
+		raw := r.URL.Query().Get("pilot")
+		if _, ok := readPilotContext(raw); ok {
+			pilot = raw
+		}
+	}
+	_, err := app.db.Exec(r.Context(), `INSERT INTO google_auth_flows (state_hash,nonce,verifier,link_session,expires_at,pilot_context)
+		VALUES ($1,$2,$3,$4,now()+$5::int*interval '1 second',$6)`, digest, nonce, verifier, session, int(googleFlowAge/time.Second), pilot)
 	if err != nil {
+		app.recordPilot(r, pilot, "", "home", pilotAction{"pilot_login_failure", "google_start"})
 		databaseError(w, "start Google sign-in", err)
 		return
 	}
@@ -146,10 +154,10 @@ func (app *application) finishGoogle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app.setGoogleCookie(w, "", -1)
-	var nonce, verifier string
+	var nonce, verifier, pilot string
 	var linkSession []byte
 	err = app.db.QueryRow(r.Context(), `DELETE FROM google_auth_flows WHERE state_hash=$1 AND expires_at>now()
-		RETURNING nonce,verifier,link_session`, digest).Scan(&nonce, &verifier, &linkSession)
+		RETURNING nonce,verifier,link_session,pilot_context`, digest).Scan(&nonce, &verifier, &linkSession, &pilot)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			logGoogleFailure("consume Google flow", err)
@@ -157,13 +165,17 @@ func (app *application) finishGoogle(w http.ResponseWriter, r *http.Request) {
 		googleReturn(w, r, "failed")
 		return
 	}
+	failed := func(result, step string) {
+		app.recordPilot(r, pilot, "", "home", pilotAction{"pilot_login_failure", step})
+		googleReturn(w, r, result)
+	}
 	code := r.URL.Query().Get("code")
 	if r.URL.Query().Get("error") != "" || code == "" || len(code) > 2048 {
-		googleReturn(w, r, "cancelled")
+		failed("cancelled", "google_callback")
 		return
 	}
 	if linkSession != nil && subtle.ConstantTimeCompare(linkSession, app.sessionDigest(r)) != 1 {
-		googleReturn(w, r, "failed")
+		failed("failed", "google_callback")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
@@ -171,29 +183,32 @@ func (app *application) finishGoogle(w http.ResponseWriter, r *http.Request) {
 	identity, err := app.google.identity(ctx, code, verifier, nonce)
 	switch {
 	case errors.Is(err, errGoogleUnverified):
-		googleReturn(w, r, "verify_email")
+		failed("verify_email", "google_callback")
 		return
 	case err != nil:
 		logGoogleFailure("verify Google identity", err)
-		googleReturn(w, r, "failed")
+		failed("failed", "google_callback")
 		return
 	}
 	if linkSession != nil {
 		googleReturn(w, r, app.linkGoogle(ctx, identity, linkSession))
 		return
 	}
-	account, err := app.googleAccount(ctx, identity)
+	account, registered, err := app.googleAccount(ctx, identity)
 	switch {
 	case errors.Is(err, errGoogleLinkRequired):
-		googleReturn(w, r, "link_required")
+		failed("link_required", "google_callback")
 		return
 	case errors.Is(err, errGoogleUnverified):
-		googleReturn(w, r, "verify_email")
+		failed("verify_email", "google_callback")
 		return
 	case err != nil:
 		logGoogleFailure("find Google account", err)
-		googleReturn(w, r, "failed")
+		failed("failed", "google_callback")
 		return
+	}
+	if registered {
+		app.recordPilot(r, pilot, account, "home", pilotAction{"pilot_google_signup", ""})
 	}
 	session, newDigest := newAuthSecret()
 	tag, err := app.db.Exec(ctx, `WITH eligible AS (
@@ -205,22 +220,23 @@ func (app *application) finishGoogle(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			logGoogleFailure("create Google session", err)
 		}
-		googleReturn(w, r, "failed")
+		failed("failed", "session")
 		return
 	}
 	app.setSessionCookie(w, session, int(sessionAge/time.Second))
+	app.recordPilot(r, pilot, account, "home", pilotAction{"pilot_login_success", ""})
 	googleReturn(w, r, "")
 }
 
-func (app *application) googleAccount(ctx context.Context, identity googleIdentity) (string, error) {
+func (app *application) googleAccount(ctx context.Context, identity googleIdentity) (string, bool, error) {
 	var id string
 	const lookup = `SELECT id::text FROM users WHERE google_subject=$1 AND email_verified_at IS NOT NULL`
 	err := app.db.QueryRow(ctx, lookup, identity.subject).Scan(&id)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return id, err
+		return id, false, err
 	}
 	if !identity.authoritative {
-		return "", errGoogleUnverified
+		return "", false, errGoogleUnverified
 	}
 	var hash [32]byte
 	var salt [16]byte
@@ -230,13 +246,13 @@ func (app *application) googleAccount(ctx context.Context, identity googleIdenti
 		VALUES ($1,$2,$3,now(),$4) ON CONFLICT DO NOTHING RETURNING id::text`,
 		identity.email, hash[:], salt[:], identity.subject).Scan(&id)
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return id, err
+		return id, err == nil, err
 	}
 	err = app.db.QueryRow(ctx, lookup, identity.subject).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", errGoogleLinkRequired
+		return "", false, errGoogleLinkRequired
 	}
-	return id, err
+	return id, false, err
 }
 
 func (app *application) linkGoogle(ctx context.Context, identity googleIdentity, session []byte) string {

@@ -20,22 +20,28 @@ type analyticsForwarder struct {
 }
 
 type analyticsEvent struct {
-	ID       string `json:"id"`
-	Visitor  string `json:"visitor"`
-	Visit    string `json:"visit"`
-	Site     string `json:"site"`
-	Section  string `json:"section"`
-	Kind     string `json:"kind"`
-	Seconds  int    `json:"seconds"`
-	Bridge   string `json:"bridge"`
-	Device   string `json:"device"`
-	Source   string `json:"source"`
-	Occurred int64  `json:"occurred"`
+	ID          string `json:"id"`
+	Visitor     string `json:"visitor"`
+	Visit       string `json:"visit"`
+	Site        string `json:"site"`
+	Section     string `json:"section"`
+	Kind        string `json:"kind"`
+	Seconds     int    `json:"seconds"`
+	Bridge      string `json:"bridge"`
+	Device      string `json:"device"`
+	Source      string `json:"source"`
+	Occurred    int64  `json:"occurred"`
+	SignedIn    bool   `json:"signedIn,omitempty"`
+	UTMSource   string `json:"utmSource,omitempty"`
+	UTMCampaign string `json:"utmCampaign,omitempty"`
+	UTMContent  string `json:"utmContent,omitempty"`
 }
 
 type analyticsBatch struct {
 	Events []analyticsEvent `json:"events"`
 }
+
+var campaignSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 var clientUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
@@ -65,25 +71,33 @@ func newAnalyticsForwarder(rawURL string, local bool) (*analyticsForwarder, erro
 }
 
 func (event analyticsEvent) valid(now time.Time) bool {
+	for _, field := range []string{event.UTMSource, event.UTMCampaign, event.UTMContent} {
+		if field != "" && !campaignSlug.MatchString(field) {
+			return false
+		}
+	}
 	if !clientUUID.MatchString(event.ID) || !clientUUID.MatchString(event.Visitor) || !clientUUID.MatchString(event.Visit) ||
 		!slices.Contains([]string{"phone", "tablet", "desktop"}, event.Device) ||
-		!slices.Contains([]string{"direct", "instagram", "telegram", "tiktok", "referral", "other"}, event.Source) ||
+		!analyticsSource(event.Source) ||
 		event.Occurred < now.Add(-24*time.Hour).UnixMilli() || event.Occurred > now.Add(10*time.Minute).UnixMilli() {
 		return false
 	}
 	switch event.Site {
 	case "landing":
-		if event.Section != "landing" || !slices.Contains([]string{"arrive", "active", "launch", "runtime_error"}, event.Kind) {
+		if event.SignedIn || event.Section != "landing" || !slices.Contains([]string{"arrive", "active", "launch", "runtime_error"}, event.Kind) {
 			return false
 		}
 	case "app":
 		if !slices.Contains([]string{"home", "tasks", "calendar", "habits", "goals", "focus", "notes", "journal",
 			"mind", "analytics", "sections", "support", "avoidance", "other"}, event.Section) ||
-			!slices.Contains([]string{"arrive", "active", "join", "view", "runtime_error", "save_error",
-				"task_created", "habit_done", "goal_created", "focus_finished"}, event.Kind) {
+			!slices.Contains([]string{"arrive", "active", "join", "view", "ready_with_account", "runtime_error", "save_error",
+				"task_created", "habit_done", "goal_created", "focus_finished", "calendar_saved", "mind_saved"}, event.Kind) {
 			return false
 		}
 	default:
+		return false
+	}
+	if event.Kind == "ready_with_account" && !event.SignedIn {
 		return false
 	}
 	if event.Kind == "active" {

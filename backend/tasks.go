@@ -80,6 +80,9 @@ func (app *application) writePlanner(w http.ResponseWriter, r *http.Request, acc
 		databaseError(w, "commit planner change", err)
 		return nil
 	}
+	if app.pilotEnabled(r) && r.Header.Get("X-Jospat-Pilot") != "" {
+		app.recordPilot(r, r.Header.Get("X-Jospat-Pilot"), account.ID, "tasks", pilotTaskActions(plannerPilotTasks(before), plannerPilotTasks(after), account.ID, nil)...)
+	}
 	return after
 }
 

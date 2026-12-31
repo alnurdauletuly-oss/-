@@ -19,6 +19,7 @@ func TestSupportReports(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		if bearer != "" {
 			req.Header.Set("Authorization", "Bearer "+bearer)
+			req.Header.Set("X-Jospat-Moderator", "local_test_actor")
 		}
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
@@ -66,6 +67,14 @@ func TestSupportReports(t *testing.T) {
 		if report.Kind == "bug" && page.Items[0].Status != "closed" {
 			t.Fatal("retry changed moderation status")
 		}
+	}
+	send("PATCH", inbox+"/"+input.ID, `{"status":"closed"}`, token, 200)
+	send("GET", inbox+"/audit", "", "", 401)
+	audit := send("GET", inbox+"/audit", "", token, 200).Body.String()
+	if !strings.Contains(audit, `"actor":"local_test_actor"`) ||
+		strings.Count(audit, `"report_id":"`+input.ID+`"`) != 1 || strings.Contains(audit, input.Message) ||
+		strings.Contains(audit, input.Reply) || !strings.Contains(audit, `"previous_status":"new"`) {
+		t.Fatal("support audit has incorrect fields")
 	}
 	send("GET", inbox+"?before=invalid", "", token, 400)
 }
